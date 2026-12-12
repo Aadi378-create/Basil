@@ -1,0 +1,8 @@
+node_modules/
+*.db*
+.env*
+.dev.vars*
+.wrangler/
+generated/
+*.log
+*.pem

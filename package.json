@@ -1,0 +1,19 @@
+{
+  "name": "basil-trattoria",
+  "private": true,
+  "scripts": {
+    "start": "node Basil.cjs --tour",
+    "build": "node build.cjs",
+    "deploy": "wrangler deploy",
+    "test": "node test.cjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "wrangler": "^4.45.0"
+  }
+}

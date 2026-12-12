@@ -1,0 +1,16 @@
+name = "basil-trattoria"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+[build]
+command = "node build.cjs"
+[[durable_objects.bindings]]
+name = "SERVICE"
+class_name = "DiningRoom"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DiningRoom"]
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
