@@ -1,13 +1,27 @@
 # Basil
-A scroll-through trattoria, QR menu, combo offers, four-table checkout, kitchen tickets and an owner dashboard.
 
-## Public deployment
-Use Node 24 and npm install. Run npm test, then npx wrangler login and npm run deploy. The free workers.dev address printed by Wrangler serves the guest menu at / and the A4 table sheet at /cards. The Worker stores orders and dishes in one SQLite Durable Object. Local data is never uploaded.
+[Guest menu](https://basil-trattoria.aadijainffm.workers.dev/) · [Print table cards](https://basil-trattoria.aadijainffm.workers.dev/cards)
 
-Set separate OWNER_KEY and CHEF_KEY secrets using npx wrangler secret put OWNER_KEY and npx wrangler secret put CHEF_KEY. Generate two independent 64-character lowercase hexadecimal strings using a password manager. The menu stays in preview until both secrets are configured. Open the deployed URL followed by /# and the corresponding secret on each staff device. Never print staff links. Rotate the secrets if shared. Staff alerts require a visible open tab and clicking Enable chime for audio.
+## First service
 
-## Local development
-Run npm start for the Wi-Fi demo on port 8791. Open /menu, /owner, /kitchen and /cards from the laptop. Basil-Live.cmd runs this mode after npm install. The other two Windows launchers support the earlier local test modes described in LOCAL.md. Use a trusted test network only.
+1. Open the existing private owner and kitchen links. Keep the staff screens visible and select Enable chime. Updates arrive about every four seconds while visible. Idle menus poll less often. Alerts are in the dashboard.
+2. Under Settings, set the restaurant name, subtitle, dark brand colour and table count. Print the cards from the public website. Start with four tables. Each QR opens the same menu so guests choose their table at checkout.
+3. Replace sample ingredients, prices, cook times, stock, portions, and costs in Menu and Inventory. Confirm allergen information with your kitchen. Mark unused items unavailable. Feature up to two specials or leave both unset to rotate daily.
+4. A guest adds dishes, selects a table and enters a nickname. Friends join with the eight-character code on that guest’s screen. Everyone sees the cart. Any diner can send a round for the whole party. Each person can change only their own items. The table is reserved on selection. Visits without orders expire after 30 minutes of inactivity.
+5. The kitchen groups matching preparations, keeps custom instructions separate, and flags late tickets five minutes past their estimate. Follow each ticket through preparation, ready and served. Guests can order another round, request service and view progress. Cancellation before cooking returns stock. After cooking starts it records waste.
+6. Once all orders are served and the cart is empty, finalise a single bill, split it equally, or allocate items by diner. Equal splits distribute rounding in paise. The owner can reopen an unpaid bill after checking that no transfer is under way. Use Tables to confirm individual collections, close the table, then mark it clean. Diners can save a paid receipt or submit a rating.
+7. Insights uses India time and shows served sales by order date and payments by collection date. Estimated gross profit uses recorded ingredient costs and waste. Missing recipe costs and historical costs count as zero. It excludes labour, rent, taxes and other expenses. History shows the most recent 24 hours of closed tickets.
 
-## Before service
-Replace sample dishes, check prices and dietary information, and test all table labels. The public QR is reusable and customers manually choose a table. Add abuse protection and staff accounts before real service. Closed tickets are kept in storage and displayed for 24 hours. Payment is handled separately. Free quota and polling limits apply.
+## Payment operations
+
+Counter collection is the initial setting. Enter a verified merchant UPI ID and registered payee under Settings → Brand & payments to enable exact-amount QR codes and links. Test with the merchant and bank before service. Check the amount, recipient, unique reference and actual bank credit before confirming each share. A reported reference stays pending until the owner verifies it. Reject incorrect reports so a diner can resubmit. A bank integration and recurring debits are outside this build. Receipts are payment summaries. Use your accounting system for tax invoices, reconciliation and refunds.
+
+## Managing restaurants
+
+The Basil owner controls the restaurant registry in Settings. Create a unique address and store the two private access links shown once. Each venue has an independent menu, stock, payment configuration, tickets, table sessions, reports and printable cards at /r/{address}/cards. Rotate lost staff links from the registry. A new restaurant starts with a 14-day trial and sample data. Trial, Essentials and Pro are labels for manual plan management. Each active plan includes the same tools. Record days and fees already collected when renewing. Pause or expiry blocks new orders while staff can still finish existing service.
+
+## Deployment and tests
+
+Use Node 24 and npm install. Run npm test and npm run build. The linked Cloudflare project builds main automatically. The build converts the three original illustrations into WebP. Keep the existing DiningRoom binding, SQLite migration, OWNER_KEY and CHEF_KEY. They are distinct 48–128 character lowercase hex secrets. Staff open the restaurant URL followed by a hash and their key. Never print those links. Configuration remains in Cloudflare. Each restaurant uses a separate SQLite Durable Object. Migration preserves the previous menu and order tables. Reload any old browser tabs before using the new shared visit flow.
+
+Use trusted devices only. Link holders have the associated role. The first guest can select an available table remotely, and the join code is for the dining party. For unattended use add staff seating approval, stronger identity checks and rate limits. Set a retention policy for orders, nicknames, reviews and payment references before accepting real customers. Monitor usage on the Cloudflare dashboard. See [LOCAL.md](LOCAL.md) for local testing.

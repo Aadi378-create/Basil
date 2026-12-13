@@ -1,0 +1,1588 @@
+'use strict'
+const $ = (id) => document.getElementById(id),
+  esc = (v) =>
+    String(v ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+const money = (x) => '₹' + Number(x).toLocaleString('en-IN', { maximumFractionDigits: 2 }),
+  stamp = (t) =>
+    new Date(t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })
+const auth = location.hash.slice(1) || 'basil-public-guest-00000000000000000'
+const prefix = location.pathname.match(/^\/r\/[a-z0-9-]+/)?.[0] || '',
+  endpoint = prefix + '/'
+const random = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
+const storeKey = 'basil:visit:' + prefix,
+  fresh = () => ({ member: random(), token: random(), sid: '', cart: [] })
+let local = fresh()
+try {
+  const current = JSON.parse(localStorage.getItem(storeKey))
+  if (current) local = current
+  else if (!prefix && auth.startsWith('basil-public-guest-')) {
+    const legacy = JSON.parse(localStorage.getItem(auth))
+    if (legacy?.token && /^[a-f0-9]{32}$/.test(legacy.token)) local.token = legacy.token
+  }
+} catch {}
+function save() {
+  try {
+    localStorage.setItem(storeKey, JSON.stringify(local))
+  } catch {
+    toast('Keep this tab open. Browser storage is unavailable.')
+  }
+}
+const btn = (label, a, n = '', cls = '', disabled = false) =>
+  '<button type="button" class="' +
+  cls +
+  '" data-a="' +
+  a +
+  '" data-n="' +
+  esc(n) +
+  '" ' +
+  (disabled ? 'disabled' : '') +
+  '>' +
+  label +
+  '</button>'
+const primary = (label, a, n = '', off = false) => btn(label, a, n, 'primary', off)
+const input = (label, id, value = '', type = 'text', attr = '') =>
+  '<label>' +
+  label +
+  '<input id="' +
+  id +
+  '" type="' +
+  type +
+  '" value="' +
+  esc(value) +
+  '" ' +
+  attr +
+  '></label>'
+const note = (id, hint, value = '', max = 200) =>
+  '<textarea id="' +
+  id +
+  '" rows="2" maxlength="' +
+  max +
+  '" placeholder="' +
+  esc(hint) +
+  '" aria-label="' +
+  esc(hint) +
+  '">' +
+  esc(value) +
+  '</textarea>'
+const select = (label, id, choices, active = '') =>
+  '<label>' +
+  label +
+  '<select id="' +
+  id +
+  '">' +
+  choices
+    .map(
+      ([v, name]) =>
+        '<option value="' +
+        esc(v) +
+        '" ' +
+        (String(v) === String(active) ? 'selected' : '') +
+        '>' +
+        esc(name) +
+        '</option>',
+    )
+    .join('') +
+  '</select></label>'
+const checked = (id, label, on) =>
+  '<label><input type="checkbox" id="' + id + '" ' + (on ? 'checked' : '') + '>' + label + '</label>'
+const val = (id) => $(id).value.trim(),
+  num = (id) => Number(val(id))
+const empty = (s) => '<div class="empty">' + s + '</div>',
+  msg = (s) => '<div class="note">' + s + '</div>',
+  actions = (s) => '<div class="actions">' + s + '</div>',
+  panel = (s) => '<div class="panel">' + s + '</div>'
+const flag = (s, warn = false) => '<span class="flag ' + (warn ? 'warn' : '') + '">' + s + '</span>'
+const row = (left, right = '') =>
+  '<div class="spread line"><div>' + left + '</div><div>' + right + '</div></div>'
+const price = (xs) => xs.reduce((n, x) => n + x.q * x.price, 0),
+  qty = (xs) => xs.reduce((n, x) => n + x.q, 0)
+const states = ['Received', 'Preparing', 'Ready', 'Served', 'Cancelled']
+let data,
+  session,
+  category = '',
+  view = 'Tickets',
+  busy = false,
+  timer,
+  modal = '',
+  sound,
+  lastAlert = '',
+  lastState = '',
+  first = true,
+  polling = false,
+  seq = 0,
+  stats,
+  days = 1,
+  venues = [],
+  printBody = '',
+  activeShare
+const guest = () => data?.role === 'guest',
+  admin = () => data?.role === 'owner',
+  dish = (id) => data.menu.find((x) => x.id === id)
+const live = () => session && !session.closed,
+  items = () => (live() ? session.cart : local.cart)
+const mine = () => (live() ? session.cart.filter((x) => x.who === session.who) : local.cart)
+const mineCount = (id) => qty(mine().filter((x) => x.id === id))
+const toast = (s) => {
+  const t = $('toast')
+  t.textContent = s
+  if (t.showPopover && !t.matches(':popover-open')) t.showPopover()
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    t.hidePopover?.()
+    t.textContent = ''
+  }, 4600)
+}
+function show(title, content, kind = '') {
+  const p = $('sheet'),
+    old = p.open && kind === modal ? p.scrollTop : 0
+  modal = kind
+  p.innerHTML =
+    '<div class="spread"><h2>' +
+    title +
+    '</h2><button class="x" aria-label="Close" data-a="close">×</button></div>' +
+    content
+  if (!p.open) p.showModal()
+  p.scrollTop = old
+}
+function closeSheet() {
+  $('sheet').close()
+  modal = ''
+}
+$('sheet').onclose = () => {
+  if (!$('sheet').open) modal = ''
+}
+$('sheet').addEventListener('click', (e) => {
+  if (e.target === $('sheet')) {
+    const b = e.target.getBoundingClientRect()
+    if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) closeSheet()
+  }
+})
+onhashchange = () => location.reload()
+async function call(action, args = {}) {
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auth, action, sid: local.sid, member: local.member, token: local.token, ...args }),
+    signal: AbortSignal.timeout(12000),
+  })
+  const d = await r.json()
+  if (!r.ok || d.error) throw Error(d.error || 'Please retry')
+  return d
+}
+function ping() {
+  if (!sound) return
+  const o = sound.createOscillator(),
+    g = sound.createGain()
+  o.frequency.value = 740
+  g.gain.setValueAtTime(0.2, sound.currentTime)
+  g.gain.exponentialRampToValueAtTime(0.001, sound.currentTime + 0.8)
+  o.connect(g).connect(sound.destination)
+  o.start()
+  o.stop(sound.currentTime + 0.85)
+}
+async function sync() {
+  const n = ++seq,
+    d = await call('read')
+  if (n !== seq) return
+  const prev = data?.orders[0]?.id
+  data = d
+  session = d.session
+  if (first) {
+    first = false
+    if (guest()) {
+      save()
+      entrance()
+    }
+  }
+  if (
+    guest() &&
+    lastState &&
+    session?.closed &&
+    JSON.stringify(d) !== lastState &&
+    modal &&
+    !['receipt', 'bill'].includes(modal)
+  ) {
+    closeSheet()
+    toast('Table closed. Your last bill is available in the menu.')
+  }
+  if (!guest()) {
+    const id = d.orders[0]?.id
+    const alerts = alertText()
+    if (prev !== id && id && lastState) {
+      ping()
+      toast('New ticket #' + id + ' · Table ' + d.orders[0].t)
+    } else if (lastState && alerts && alerts !== lastAlert) {
+      ping()
+      toast(alerts.slice(0, 115))
+    }
+    lastAlert = alerts
+  }
+  if (admin() && view === 'Insights' && d.orders.length && JSON.stringify(d) !== lastState)
+    stats = await call('stats', { days })
+  const state = JSON.stringify(d)
+  if (state !== lastState || (!guest() && view === 'Tickets')) {
+    lastState = state
+    render()
+    if (modal === 'track') tracking()
+    if (modal === 'bill') billing()
+    if (modal === 'cart' && live()) basket()
+    if (modal === 'table') tableInfo()
+  }
+}
+async function refresh() {
+  if (polling || busy || document.hidden) return
+  polling = true
+  try {
+    await sync()
+  } catch (e) {
+    if (!data) $('main').innerHTML = msg(esc(e.message)) + btn('Retry', 'refresh')
+    else if (e.message === 'Access denied') {
+      closeSheet()
+      $('main').innerHTML = msg('Access changed. Open the current staff link.')
+      $('dock').innerHTML = ''
+      $('tools').innerHTML = ''
+      data = null
+      lastState = ''
+    } else toast('Reconnecting… ' + e.message)
+  } finally {
+    polling = false
+  }
+}
+async function mutate(action, args = {}, after) {
+  const result = await call(action, args)
+  closeSheet()
+  await sync()
+  render()
+  if (after) await after(result)
+}
+function art(d) {
+  const pos = [1, 2, 4, 5, 7, 9, 10, 12]
+  return (
+    '<div class="art" aria-hidden="true">' +
+    (d.parts || [d.id])
+      .map((id) => {
+        const i = pos.includes(id) ? pos.indexOf(id) : 8
+        return (
+          '<i class="paint" style="background-position:' +
+          (i % 3) * 50 +
+          '% ' +
+          Math.floor(i / 3) * 50 +
+          '%"></i>'
+        )
+      })
+      .join('') +
+    '</div>'
+  )
+}
+function counter(d) {
+  const q = mineCount(d.id)
+  if (!d.available) return flag('Sold out', true)
+  return q
+    ? '<div class="count">' + btn('−', 'minus', d.id) + '<b>' + q + '</b>' + btn('+', 'plus', d.id) + '</div>'
+    : primary('Add +', 'plus', d.id, !data.open || !!(live() && session.mode))
+}
+const heat = (d) => ['Mild', 'Light heat', 'Spicy', 'Hot'][d.spice]
+function card(d) {
+  return (
+    '<article class="card ' +
+    (d.parts ? 'combo' : '') +
+    '"><button class="artBtn" data-a="details" data-n="' +
+    d.id +
+    '">' +
+    art(d) +
+    '<div class="desc"><div class="eyebrow"><i class="veg" aria-label="Vegetarian"></i>' +
+    d.minutes +
+    ' min · ' +
+    (d.saving > 0 ? 'Save ' + money(d.saving) : esc(d.category)) +
+    '</div><h2>' +
+    esc(d.name) +
+    '</h2><p>' +
+    esc(d.ingredients || 'Ask the kitchen about ingredients') +
+    '</p></div></button><div class="spread"><span class="cash">' +
+    money(d.price) +
+    '</span>' +
+    counter(d) +
+    '</div></article>'
+  )
+}
+function menu() {
+  const categories = [...new Set(data.menu.map((d) => d.category))].sort(
+    (a, b) => Number(b === 'Combos') - Number(a === 'Combos'),
+  )
+  const list = data.menu
+    .filter((d) => !category || category === d.category)
+    .sort((a, b) => Number(b.category === 'Combos') - Number(a.category === 'Combos'))
+  const specials = data.specials.map(dish).filter(Boolean)
+  const seated = live()
+  $('tools').innerHTML = seated
+    ? btn('Table ' + session.t, 'table') + btn('Call waiter', 'help')
+    : btn('Join table', 'join') + btn('Service', 'help')
+  $('main').innerHTML =
+    (!data.open ? msg('Ordering is paused. You can still browse the menu.') : '') +
+    (session?.closed
+      ? panel(
+          'Table ' +
+            session.t +
+            ' closed. ' +
+            (session.total ? btn('Last receipt', 'bill') : '') +
+            btn('New visit', 'fresh'),
+        )
+      : '') +
+    (specials.length
+      ? '<div class="strip"><strong>Today’s specials</strong>' +
+        specials.map((x) => btn(esc(x.name) + ' · ' + money(x.price), 'details', x.id)).join('') +
+        '</div>'
+      : '') +
+    (seated
+      ? '<div class="spread">' +
+        btn(esc(session.people.join(' · ')) + ' · ' + session.code, 'table', '', 'link') +
+        (session.mode ? primary('View bill', 'bill') : btn('Share code', 'table')) +
+        '</div>'
+      : '') +
+    '<nav aria-label="Menu categories">' +
+    ['', ...categories]
+      .map((c) => btn(esc(c || 'All dishes'), 'category', c, category === c ? 'on' : ''))
+      .join('') +
+    '</nav>' +
+    '<div class="spread title"><h1>' +
+    esc(category || 'The menu') +
+    '</h1><small><i class="veg"></i>Vegetarian</small></div><div class="grid food">' +
+    list.map(card).join('') +
+    '</div><p class="muted">Please ask the kitchen about allergies before ordering.</p>'
+  const basketItems = items()
+  $('dock').innerHTML =
+    (seated && data.orders.length ? btn(states[data.orders[0].state] + ' · Orders', 'track') : '') +
+    (seated && session.mode
+      ? btn('Bill · ' + money(session.total / 100), 'bill', '', 'hot')
+      : basketItems.length
+        ? btn(
+            (seated ? 'Table cart' : 'Basket') + ' · ' + qty(basketItems) + ' · ' + money(price(basketItems)),
+            'cart',
+            '',
+            'hot',
+          )
+        : seated
+          ? btn('Table ' + session.t, 'table', '', 'hot')
+          : '')
+  if (!session && data.orders.length) $('dock').innerHTML += btn('Previous order', 'track')
+}
+function details(d) {
+  show(
+    esc(d.name),
+    art(d) +
+      '<div class="spread"><span class="cash">' +
+      money(d.price) +
+      '</span>' +
+      flag('Vegetarian') +
+      flag(d.minutes + ' min · ' + heat(d)) +
+      '</div><p>' +
+      esc(d.ingredients || 'Ask your server for ingredients.') +
+      '</p>' +
+      note('custom', 'Preferences for this dish, e.g. less chilli', '', 100) +
+      actions(
+        primary(
+          d.available ? 'Add to basket · ' + money(d.price) : 'Sold out',
+          'custom',
+          d.id,
+          !d.available || !data.open || !!(live() && session.mode),
+        ),
+      ),
+  )
+}
+async function change(id, delta, custom = '', index = -1) {
+  if (session?.closed) {
+    local = fresh()
+    save()
+    session = null
+    data.orders = []
+  }
+  if (live() && session.mode) return billing()
+  const xs = mine().map((x) => ({ ...x })),
+    d = dish(id)
+  let i = index >= 0 ? index : xs.findIndex((x) => x.id === id && x.note === custom)
+  if (i < 0 && delta < 0) i = xs.findIndex((x) => x.id === id)
+  if (i < 0 && delta > 0) xs.push({ id, q: 1, note: custom, name: d.name, price: d.price })
+  else if (i >= 0) {
+    xs[i].q += delta
+    if (xs[i].q <= 0) xs.splice(i, 1)
+  }
+  if (xs.some((x) => x.q > 20)) throw Error('Limit 20 per dish')
+  const reopen = modal === 'cart'
+  if (live()) {
+    await call('cart', { revision: session.revision, items: xs })
+    await sync()
+  } else {
+    local.cart = xs
+    save()
+  }
+  render()
+  if (reopen) basket()
+  else {
+    closeSheet()
+    if ($('arrival')) {
+      const y = $('arrival').offsetHeight
+      window.scrollTo({ top: y, behavior: 'instant' })
+    }
+  }
+}
+function choice(joinOnly = false, service = false) {
+  const choices = Array.from({ length: data.profile.tables }, (_, i) => [i + 1, 'Table ' + (i + 1)])
+  show(
+    joinOnly ? 'Join a table' : 'Your table',
+    '<p>' +
+      (joinOnly
+        ? 'Get the code from a diner already at your table.'
+        : 'Choose the number printed under your QR code, or use a friend’s table code.') +
+      '</p>' +
+      input(
+        'First name or nickname',
+        'diner',
+        local.name || '',
+        'text',
+        'maxlength="24" autocomplete="given-name"',
+      ) +
+      (joinOnly ? '' : select('Table number', 'tableNo', [['', 'Choose a table'], ...choices])) +
+      input(
+        joinOnly ? '8-character table code' : 'Joining friends? Enter their code instead',
+        'joinCode',
+        '',
+        'text',
+        'maxlength="8" autocapitalize="characters"',
+      ) +
+      actions(
+        primary(
+          service ? 'Continue to service' : joinOnly ? 'Join table' : 'Continue',
+          'connect',
+          service ? 'help' : joinOnly ? 'join' : 'start',
+        ),
+      ),
+  )
+}
+async function connect(mode) {
+  if (session?.closed) local = fresh()
+  const code = val('joinCode').toUpperCase(),
+    name = val('diner')
+  if (!name) throw Error('Enter a nickname for your order')
+  if (!code && mode === 'join') throw Error('Enter the table code')
+  const r = await call(code ? 'join' : 'start', { name, code, table: Number($('tableNo')?.value) })
+  local.sid = r.sid
+  local.name = name
+  save()
+  closeSheet()
+  await sync()
+  if (local.cart.length) {
+    try {
+      await mergeCart()
+    } catch (e) {
+      basket()
+      throw e
+    }
+  }
+  if (mode === 'help') help()
+  else if (items().length) basket()
+  else tableInfo()
+}
+async function mergeCart() {
+  const xs = local.cart
+  if (!xs.length) return
+  const combined = mine().concat(xs)
+  await call('cart', { revision: session.revision, items: combined })
+  local.cart = []
+  save()
+  await sync()
+}
+function basket() {
+  const xs = items()
+  let own = -1
+  const sorted = xs
+    .map((x) => {
+      const editable = !live() || x.who === session.who
+      if (editable) own++
+      return row(
+        '<b>' +
+          x.q +
+          ' × ' +
+          esc(x.name) +
+          '</b> · ' +
+          money(x.q * x.price) +
+          (live() ? '<br><small>' + esc(session.people[x.who]) + '</small>' : '') +
+          (x.note ? '<br>' + esc(x.note) : ''),
+        editable ? '<div class="count">' + btn('−', 'dec', own) + btn('+', 'inc', own) + '</div>' : '',
+      )
+    })
+    .join('')
+  const ids = xs.map((x) => x.id)
+  const pair = ids.includes(1) ? [4, 10, 9] : ids.includes(2) ? [12, 9] : ids.includes(7) ? [5, 9] : [10, 4]
+  const rec = pair.map(dish).find((d) => d?.available && !ids.includes(d.id))
+  const combo = data.menu.find(
+    (d) =>
+      d.parts &&
+      d.available &&
+      d.saving > 0 &&
+      d.parts.every((id) => mine().some((x) => x.id === id && !x.note)),
+  )
+  const text = $('ticketNote')?.value || ''
+  show(
+    live() ? 'Table ' + session.t + ' · Shared cart' : 'Your basket',
+    (live()
+      ? msg(
+          'Share code <b>' +
+            session.code +
+            '</b> with friends. Placing this round sends everyone’s items together.',
+        )
+      : '') +
+      (live() && local.cart.length
+        ? msg('Your earlier basket hasn’t synced. ' + btn('Retry', 'merge') + btn('Discard', 'discard'))
+        : '') +
+      (xs.length
+        ? sorted +
+          (combo
+            ? actions(btn('Group as combo · save ' + money(combo.saving), 'combine', combo.id))
+            : rec
+              ? actions(
+                  btn('Pairs well with ' + esc(rec.name) + ' · ' + money(rec.price) + ' +', 'plus', rec.id),
+                )
+              : '') +
+          (live() ? note('ticketNote', 'Instructions for the kitchen', text) : '') +
+          row('<b>Round total</b>', '<b>' + money(price(xs)) + '</b>') +
+          actions(
+            primary(
+              live() ? 'Place order for table ' + session.t : 'Choose table at checkout',
+              live() ? 'order' : 'checkout',
+              live() ? session.revision : '',
+              !data.open,
+            ),
+          ) +
+          actions(
+            btn('Keep browsing', 'close') +
+              (mine().length ? btn('Clear my items', 'clearMine', '', 'danger') : ''),
+          )
+        : empty('Your basket is empty.')),
+    'cart',
+  )
+}
+function tableInfo() {
+  if (!session || session.closed) return closeSheet()
+  show(
+    'Table ' + session.t,
+    msg('Table code <b class="big">' + session.code + '</b><br>Share only with your dining party.') +
+      '<p>' +
+      session.people.map(esc).join(' · ') +
+      '</p>' +
+      actions(
+        btn('Call waiter', 'help') +
+          btn('Shared cart', 'cart') +
+          (data.orders.length ? btn('Orders', 'track') + primary('Bill & split', 'bill') : ''),
+      ) +
+      (!data.orders.length && session.people.length === 1
+        ? actions(btn('Release this table', 'release'))
+        : ''),
+    'table',
+  )
+}
+function help() {
+  if (!live()) return choice(false, true)
+  show(
+    'Call a waiter',
+    '<p>Table ' +
+      session.t +
+      '</p>' +
+      ['Water', 'Cutlery', 'Napkins', 'Assistance', 'Bill']
+        .map((kind) =>
+          actions(
+            primary(
+              kind + (session.requests.some((x) => x.kind === kind) ? ' · Requested' : ''),
+              'helpSend',
+              kind,
+              session.requests.some((x) => x.kind === kind),
+            ),
+          ),
+        )
+        .join('') +
+      actions(btn('View bill & split', 'bill')),
+  )
+}
+const orderLines = (o) =>
+  o.items
+    .map((x) =>
+      row(
+        '<b>' +
+          x.q +
+          ' × ' +
+          esc(x.name) +
+          '</b>' +
+          (x.guest ? '<br><small>' + esc(x.guest) + '</small>' : '') +
+          (x.note ? msg(esc(x.note)) : ''),
+        money(x.price * x.q),
+      ),
+    )
+    .join('') + (o.note ? msg(esc(o.note)) : '')
+function tracking() {
+  show(
+    'Your orders',
+    data.orders
+      .map((o) =>
+        panel(
+          '<div class="spread"><b>#' +
+            o.id +
+            ' · Table ' +
+            o.t +
+            '</b>' +
+            flag(states[o.state]) +
+            '</div>' +
+            (o.state < 4
+              ? '<div class="track">' +
+                states
+                  .slice(0, 4)
+                  .map(
+                    (t, i) =>
+                      '<span class="' +
+                      (i === o.state ? 'now' : i < o.state ? 'done' : '') +
+                      '">' +
+                      t +
+                      '</span>',
+                  )
+                  .join('') +
+                '</div>'
+              : '') +
+            (o.state < 2 && o.eta
+              ? '<small>Estimated ready by ' + esc(stamp(o.created + o.eta * 60000)) + '</small>'
+              : '') +
+            orderLines(o) +
+            row('Total', money(o.total)),
+        ),
+      )
+      .join('') +
+      actions(
+        (!session?.mode ? btn('Order another round', 'close') : '') +
+          (session ? primary('Bill & split', 'bill') : ''),
+      ),
+    'track',
+  )
+}
+function billOptions(s) {
+  return (
+    select('How would you like to pay?', 'mode', [
+      ['single', 'One bill'],
+      ['equal', 'Split equally'],
+      ['items', 'Each diner pays for their items'],
+    ]) +
+    input(
+      'Number of shares for equal split',
+      'parts',
+      Math.max(2, s.people.length),
+      'number',
+      'min=1 max=12',
+    ) +
+    msg('Finalising closes ordering for everyone at this table.') +
+    actions(primary('Finalise bill', 'finalise', s.id))
+  )
+}
+function billing() {
+  if (!session) return
+  const s = session,
+    settled = s.mode && s.shares.every((x) => x.confirmed)
+  const list = data.orders.filter((o) => o.state !== 4)
+  let html =
+    list
+      .map(
+        (o) =>
+          '<div class="line"><small>Round #' +
+          o.id +
+          ' · ' +
+          stamp(o.created) +
+          '</small>' +
+          orderLines(o) +
+          '</div>',
+      )
+      .join('') + row('<b>Total</b>', '<b>' + money(s.total / 100) + '</b>')
+  if (!s.mode)
+    html +=
+      !s.total || list.some((o) => o.state !== 3) || s.cart.length
+        ? msg('Finish your cart and wait for all dishes to be served before finalising.')
+        : billOptions(s)
+  else
+    html +=
+      s.shares
+        .map((x) =>
+          row(
+            esc(x.name) + ' · ' + money(x.amount / 100),
+            x.confirmed
+              ? flag('Paid · ' + x.method)
+              : x.pending
+                ? flag('Awaiting verification', true)
+                : s.upi
+                  ? primary('Pay via UPI', 'upi', x.i)
+                  : flag('Pay at counter', true),
+          ),
+        )
+        .join('') +
+      (settled
+        ? actions(primary('Digital receipt', 'receipt'))
+        : msg('Counter payments are confirmed by the owner.')) +
+      (!s.rated ? actions(btn('Rate your meal', 'feedback')) : flag('Thanks for your feedback'))
+  if (s.closed) html += actions(btn('Start a new visit', 'fresh'))
+  show('Table ' + s.t + ' · Bill', html, 'bill')
+}
+function receipt() {
+  const s = session
+  printBody =
+    '<h1>' +
+    esc(data.profile.name) +
+    '</h1><p>Payment receipt · Table ' +
+    s.t +
+    '<br>' +
+    stamp(Math.max(...s.shares.map((x) => x.at))) +
+    ' IST · ' +
+    s.id.slice(0, 10).toUpperCase() +
+    '</p>' +
+    data.orders
+      .filter((o) => o.state === 3)
+      .map((o) => '<b>Round #' + o.id + '</b>' + orderLines(o))
+      .join('') +
+    row('<b>Paid in full</b>', money(s.total / 100)) +
+    s.shares.map((x) => row(esc(x.name) + ' · ' + x.method, money(x.amount / 100))).join('') +
+    '<p>Thank you for dining with us.</p>'
+  show(
+    'Receipt',
+    panel(printBody) + actions(primary('Print / Save PDF', 'print') + btn('Download', 'download')),
+    'receipt',
+  )
+}
+const delay = (o) => o.state < 2 && Date.now() - o.created > ((o.eta || 15) + 5) * 60000
+const low = () =>
+  Object.entries(data.stock || {})
+    .filter(([, x]) => x.qty <= x.min)
+    .map(([k]) => k)
+const requests = () => data.visits.flatMap((s) => s.requests.map((x) => ({ ...x, t: s.t, id: s.id })))
+function alertText() {
+  const lines = requests().map((x) => 'T' + x.t + ' · ' + x.kind)
+  const late = data.orders.filter(delay)
+  if (late.length) lines.push('Delayed ' + late.map((x) => '#' + x.id).join(', '))
+  if (low().length) lines.push('Low stock · ' + low().join(', '))
+  const n = data.events?.filter((x) => x.kind === 'cancel').length
+  if (n >= 3) lines.push('Check cancellations · ' + n + ' recent tickets')
+  const pending = data.visits.filter((s) => s.shares.some((x) => x.pending))
+  if (admin() && pending.length) lines.push('Verify payments · ' + pending.map((s) => 'T' + s.t).join(', '))
+  return lines.join('  /  ')
+}
+function ticket(o) {
+  const age = Math.floor((Date.now() - o.created) / 60000)
+  return (
+    '<article class="card"><div class="spread"><h2>T' +
+    o.t +
+    ' · #' +
+    o.id +
+    '</h2>' +
+    flag(states[o.state], delay(o)) +
+    '</div><small>' +
+    stamp(o.created) +
+    ' · ' +
+    age +
+    ' min ago</small>' +
+    orderLines(o) +
+    '<div class="spread"><b>' +
+    money(o.total) +
+    '</b>' +
+    (admin() && o.state < 3 ? btn('Cancel', 'cancel', o.id, 'danger') : '') +
+    '</div>' +
+    (o.state < 3
+      ? primary(['Start cooking', 'Ready to serve', 'Mark served'][o.state], 'advance', o.id + '|' + o.state)
+      : '') +
+    '</article>'
+  )
+}
+function kitchen() {
+  const open = data.orders
+    .filter((o) => o.state < 3)
+    .sort((a, b) => Number(delay(b)) - Number(delay(a)) || a.id - b.id)
+  const batches = new Map()
+  for (const o of open.filter((o) => o.state < 2))
+    for (const x of o.items)
+      for (const name of x.parts || [x.name]) {
+        const label = name + (x.note ? ' · ' + x.note : '') + (o.note ? ' · ' + o.note : '')
+        const item = batches.get(label) || { count: 0, refs: [] }
+        item.count += x.q
+        item.refs.push('T' + o.t + ' #' + o.id)
+        batches.set(label, item)
+      }
+  return (
+    (batches.size
+      ? panel(
+          '<h3>Prep together</h3>' +
+            [...batches]
+              .map(([k, x]) => row('<b>' + x.count + ' × ' + esc(k) + '</b>', esc(x.refs.join(' · '))))
+              .join(''),
+        )
+      : '') +
+    '<div class="grid">' +
+    (open.map(ticket).join('') || empty('All caught up. New tickets appear here.')) +
+    '</div>'
+  )
+}
+function tables() {
+  return (
+    '<div class="grid">' +
+    Array.from({ length: data.profile.tables }, (_, i) => {
+      const t = i + 1,
+        live = data.visits.filter((s) => s.t === t),
+        dirty = data.clean[t]
+      const label = dirty
+        ? 'Cleaning'
+        : !live.length
+          ? 'Available'
+          : live[0].mode
+            ? live[0].shares.some((x) => !x.confirmed)
+              ? 'Awaiting payment'
+              : 'Paid'
+            : 'Occupied'
+      return (
+        '<article class="card"><div class="spread"><h2>Table ' +
+        t +
+        '</h2>' +
+        flag(label, dirty || label === 'Awaiting payment') +
+        '</div>' +
+        (dirty ? btn('Mark clean', 'clean', t) : '') +
+        live
+          .map(
+            (s) =>
+              '<p>' +
+              esc(s.people.join(', ')) +
+              '</p><small>' +
+              qty(s.cart) +
+              ' items in cart · Ordered ' +
+              money(s.total / 100) +
+              '</small>' +
+              (admin() ? actions(primary('Manage table', 'manage', s.id)) : ''),
+          )
+          .join('') +
+        '</article>'
+      )
+    }).join('') +
+    '</div>'
+  )
+}
+function manage(s) {
+  if (!s) return closeSheet()
+  show(
+    'Table ' + s.t + ' · ' + money(s.total / 100),
+    '<p>' +
+      esc(s.people.join(', ')) +
+      '</p>' +
+      (s.mode
+        ? s.shares
+            .map((x) =>
+              panel(
+                row(esc(x.name), money(x.amount / 100)) +
+                  (x.confirmed
+                    ? flag('Paid · ' + x.method)
+                    : x.pending
+                      ? msg('UPI ref ' + esc(x.ref)) +
+                        actions(
+                          primary('Check transfer', 'checkpay', s.id + '|' + x.i) +
+                            btn('Reject', 'reject', s.id + '|' + x.i),
+                        )
+                      : actions(primary('Record counter payment', 'checkpay', s.id + '|' + x.i))),
+              ),
+            )
+            .join('')
+        : s.total && !s.cart.length
+          ? billOptions(s)
+          : msg('Cart · ' + qty(s.cart) + ' items')) +
+      (s.cart.length ? actions(btn('Clear draft cart', 'clearAll', s.id + '|' + s.revision)) : '') +
+      (s.mode && s.shares.every((x) => !x.pending && !x.confirmed)
+        ? actions(btn('Reopen ordering', 'reopen', s.id))
+        : '') +
+      actions(
+        btn(
+          'Close table',
+          'closeTable',
+          s.id,
+          'danger',
+          s.shares.some((x) => !x.confirmed),
+        ),
+      ),
+  )
+}
+function catalog() {
+  return (
+    actions(
+      primary('New vegetarian dish', 'edit', 0) +
+        btn(data.open ? 'Pause ordering' : 'Resume ordering', 'pause'),
+    ) +
+    data.menu
+      .map((d) =>
+        row(
+          '<b>' +
+            esc(d.name) +
+            '</b> · ' +
+            money(d.price) +
+            '<br><small>' +
+            esc(d.category) +
+            ' · ' +
+            (d.available ? 'Available' : d.listed ? 'Out of stock' : 'Hidden') +
+            ' · Cost ' +
+            money(d.cost) +
+            '</small>',
+          btn(data.profile.specials.includes(d.id) ? '★ Special' : '☆ Special', 'pin', d.id) +
+            btn('Edit', 'edit', d.id),
+        ),
+      )
+      .join('')
+  )
+}
+function edit(d = {}) {
+  const recipe = d.parts
+    ? msg('Ingredient portions come from the individual dishes in this combo.')
+    : '<h3>Portions per order</h3><div class="pair">' +
+      Object.keys(data.stock)
+        .map((k, i) => input(esc(k), 'r' + i, d.recipe?.[k] || 0, 'number', 'min="0"'))
+        .join('') +
+      '</div>'
+  show(
+    d.id ? 'Edit dish' : 'New dish',
+    input('Dish name', 'dishname', d.name) +
+      input('Category', 'category', d.category) +
+      '<div class="pair">' +
+      input('Price in ₹', 'price', d.price, 'number') +
+      input('Minutes', 'minutes', d.minutes || 10, 'number') +
+      '</div>' +
+      select(
+        'Spice',
+        'spice',
+        [
+          [0, 'Mild'],
+          [1, 'Light heat'],
+          [2, 'Spicy'],
+          [3, 'Hot'],
+        ],
+        d.spice,
+      ) +
+      note('ingredients', 'Ingredients and allergens', d.ingredients, 360) +
+      checked('veg', 'I confirm the dish is vegetarian', d.veg) +
+      checked('listed', 'List for sale', d.listed ?? true) +
+      recipe +
+      actions(primary('Save dish', 'saveDish', d.id || 0)),
+  )
+}
+function pantry() {
+  return (
+    actions(primary('Add ingredient', 'stock')) +
+    msg('Stock uses portions. Start by replacing the sample levels and costs with your kitchen’s values.') +
+    Object.entries(data.stock)
+      .map(([k, x]) =>
+        row(
+          '<b>' +
+            esc(k) +
+            '</b> ' +
+            flag(x.qty + ' left', x.qty <= x.min) +
+            '<br><small>Reorder at ' +
+            x.min +
+            ' · ' +
+            money(x.cost) +
+            ' per portion</small>',
+          btn('Adjust', 'stock', k),
+        ),
+      )
+      .join('')
+  )
+}
+function inventory(k) {
+  const x = data.stock[k] || {}
+  show(
+    esc(k || 'New ingredient'),
+    input('Ingredient', 'ingredient', k, 'text', k ? 'readonly' : '') +
+      select('Stock change', 'kind', [
+        ['add', 'Add portions'],
+        ['waste', 'Record waste'],
+        ['set', 'Set exact quantity'],
+      ]) +
+      input('Portions', 'quantity', 0, 'number') +
+      input('Low stock threshold', 'min', x.min ?? 5, 'number') +
+      input('Cost per portion in ₹', 'cost', x.cost ?? 0, 'number') +
+      actions(primary('Update stock', 'saveStock', x.qty || 0)),
+  )
+}
+function insights() {
+  if (!stats) return empty('Loading report…')
+  const s = stats,
+    peak = Math.max(...s.hours),
+    hour = s.hours.indexOf(peak)
+  return (
+    actions(
+      [1, 7, 30].map((n) => btn(n === 1 ? 'Today' : n + ' days', 'days', n, n === days ? 'on' : '')).join(''),
+    ) +
+    '<p class="muted">India time · Sales count served tickets by order date. Estimates exclude labour, rent and taxes.</p><div class="grid">' +
+    [
+      ['Served sales', money(s.revenue)],
+      ['Collected', money(s.collected)],
+      ['Estimated gross profit', money(s.revenue - s.cost - s.waste)],
+      ['Recorded waste', money(s.waste)],
+      ['Served / cancelled', s.count + ' / ' + s.cancelled],
+      ['Average time to ready', s.avg === null ? '—' : s.avg + ' min'],
+    ]
+      .map(([k, v]) => '<div class="card"><small>' + k + '</small><b class="metric">' + v + '</b></div>')
+      .join('') +
+    '</div>' +
+    panel(
+      '<h3>Peak hour · ' +
+        (peak ? hour + ':00 IST' : 'No orders yet') +
+        '</h3><div class="chart">' +
+        s.hours
+          .map(
+            (n, i) =>
+              '<div title="' +
+              i +
+              ':00 · ' +
+              n +
+              ' tickets" style="height:' +
+              Math.round((100 * n) / (peak || 1)) +
+              '%"></div>',
+          )
+          .join('') +
+        '</div><div class="spread"><small>Midnight</small><small>Noon</small><small>23:00</small></div>',
+    ) +
+    '<div class="grid">' +
+    panel('<h3>Best to least sold</h3>' + s.popularity.map(([name, n]) => row(esc(name), n)).join('')) +
+    panel(
+      '<h3>Sales by table</h3>' +
+        (Object.entries(s.byTable)
+          .map(([k, n]) => row('Table ' + k, money(n)))
+          .join('') || empty('No sales yet.')),
+    ) +
+    panel(
+      '<h3>Suggested specials</h3><p>Based on portions in stock</p>' +
+        s.suggestions
+          .map((x) =>
+            row(
+              esc(x.name) + ' · ' + x.capacity + ' left',
+              btn(data.profile.specials.includes(x.id) ? 'Unpin' : 'Feature', 'pin', x.id),
+            ),
+          )
+          .join(''),
+    ) +
+    '</div>' +
+    panel(
+      '<h3>Guest feedback</h3>' +
+        (s.feedback.map((x) => row('★ ' + x.stars + ' · ' + esc(x.text), 'T' + x.t)).join('') ||
+          empty('No reviews yet.')),
+    ) +
+    panel(
+      '<h3>Waste log</h3>' +
+        (s.losses.map((x) => row(esc(x.name) + ' · ' + stamp(x.at), money(x.cost))).join('') ||
+          empty('No recorded waste.')),
+    )
+  )
+}
+function settings() {
+  const p = data.profile
+  return (
+    panel(
+      '<h2>' +
+        esc(p.name) +
+        '</h2><p>' +
+        esc(p.tagline) +
+        ' · ' +
+        p.tables +
+        ' tables</p><p>' +
+        esc(p.upi || 'Counter payments only') +
+        '</p>' +
+        (data.plan
+          ? msg(
+              esc(data.plan.tier) +
+                ' · ' +
+                (data.enabled ? 'Active until ' : 'Paused or expired · ') +
+                stamp(data.plan.expires),
+            )
+          : '') +
+        actions(
+          primary('Brand & payments', 'brand') +
+            '<a class="btn" target="_blank" rel="noopener" href="' +
+            prefix +
+            '/cards">Print table QRs</a>',
+        ),
+    ) +
+    (data.platform
+      ? actions(primary('Create restaurant', 'newVenue')) +
+        msg(
+          'Subscriptions are managed manually. Renewals record fees already received. No automatic charges.',
+        ) +
+        venues
+          .map((p) =>
+            panel(
+              '<h3>' +
+                esc(p.name) +
+                '</h3><p>' +
+                esc(p.tier) +
+                ' · ' +
+                (p.paused ? 'Paused' : p.expires < Date.now() ? 'Expired' : 'Active') +
+                ' · ' +
+                stamp(p.expires) +
+                '</p>' +
+                actions(
+                  '<a class="btn" href="/r/' +
+                    p.slug +
+                    '/" target="_blank" rel="noopener">Menu</a>' +
+                    btn('Subscription', 'subscription', p.slug) +
+                    btn('Rotate access', 'rotate', p.slug),
+                ),
+            ),
+          )
+          .join('')
+      : '')
+  )
+}
+function staff() {
+  const tabs = [
+    'Tickets',
+    'Tables',
+    'History',
+    ...(admin() ? ['Menu', 'Inventory', 'Insights', 'Settings'] : []),
+  ]
+  $('tools').innerHTML = flag(admin() ? 'Owner' : 'Kitchen') + btn(sound ? 'Mute' : 'Enable chime', 'chime')
+  const r = requests(),
+    alerts = alertText()
+  const old = $('main').querySelector('nav')?.scrollLeft || 0
+  $('main').innerHTML =
+    '<nav>' +
+    tabs.map((x) => btn(x, 'tab', x, x === view ? 'on' : '')).join('') +
+    '</nav>' +
+    (!data.open
+      ? msg('Ordering paused' + (!data.enabled && admin() ? ' · Check plan or staff configuration' : ''))
+      : '') +
+    (alerts ? msg(esc(alerts)) : '') +
+    (r.length
+      ? panel(
+          '<h3>Waiter requests</h3>' +
+            r
+              .map((x) =>
+                row(
+                  'Table ' + x.t + ' · ' + x.kind + ' · ' + stamp(x.at),
+                  btn('Done', 'done', x.id + '|' + x.at),
+                ),
+              )
+              .join(''),
+        )
+      : '') +
+    '<div class="spread title"><h1>' +
+    view +
+    '</h1><small>Live · ' +
+    data.orders.filter((o) => o.state < 3).length +
+    ' open tickets</small></div>' +
+    {
+      Tickets: kitchen,
+      Tables: tables,
+      History: () =>
+        '<div class="grid">' +
+        (data.orders
+          .filter((o) => o.state >= 3)
+          .map(ticket)
+          .join('') || empty('No closed tickets in the past 24 hours.')) +
+        '</div>',
+      Menu: catalog,
+      Inventory: pantry,
+      Insights: insights,
+      Settings: settings,
+    }[view]()
+  $('main').querySelector('nav').scrollLeft = old
+}
+function render() {
+  const p = data.profile
+  document.documentElement.style.setProperty('--green', p.accent)
+  document.title = p.name + ' · ' + (guest() ? 'Menu' : view)
+  $('logo').innerHTML = esc(p.name) + '<small>' + esc(p.tagline) + '</small>'
+  if (guest()) menu()
+  else staff()
+}
+async function loadTab(name) {
+  view = name
+  if (view === 'Insights') stats = await call('stats', { days })
+  if (view === 'Settings' && data.platform) venues = await call('venues')
+  render()
+}
+function access(r) {
+  const base = location.origin + '/r/' + r.slug + '/'
+  show(
+    'Restaurant access',
+    msg('Save these private links now. They are shown once. Never put staff links on table cards.') +
+      input('Menu', 'publicLink', base, 'text', 'readonly') +
+      input('Owner', 'ownerLink', base + '#' + r.links.owner, 'text', 'readonly') +
+      input('Kitchen', 'chefLink', base + '#' + r.links.chef, 'text', 'readonly') +
+      actions(btn('Done', 'close')),
+  )
+}
+function brand() {
+  const p = data.profile
+  show(
+    'Brand & payments',
+    input('Restaurant', 'name', p.name) +
+      input('Subtitle', 'tagline', p.tagline) +
+      input('Dark brand colour', 'accent', p.accent, 'color') +
+      input('Tables · 1 to 40', 'tables', p.tables, 'number') +
+      input('Merchant UPI ID · optional', 'upi', p.upi) +
+      input('Registered payee name', 'payee', p.payee) +
+      msg('Use a verified merchant ID. Confirm payments against your bank before marking a bill paid.') +
+      actions(primary('Save settings', 'saveBrand')),
+  )
+}
+function subscription(p) {
+  show(
+    'Manage ' + esc(p.name),
+    select(
+      'Plan',
+      'tier',
+      ['Trial', 'Essentials', 'Pro'].map((x) => [x, x]),
+      p.tier,
+    ) +
+      checked('paused', 'Pause new orders', p.paused) +
+      input('Extend by days', 'days', 0, 'number') +
+      input('Fee received in ₹', 'fee', 0, 'number') +
+      actions(primary('Update subscription', 'renew', p.slug)) +
+      '<p>Recent renewals</p>' +
+      p.ledger.map((x) => row(stamp(x.at) + ' · ' + x.days + ' days', money(x.fee))).join(''),
+  )
+}
+function confirmAction(title, body, action, n) {
+  show(title, msg(body) + actions(btn('Go back', 'close') + primary('Confirm', action, n)))
+}
+async function act(a, n) {
+  const id = Number(n),
+    [sid, part] = n.split('|'),
+    visit = data?.visits?.find((x) => x.id === sid)
+  switch (a) {
+    case 'close':
+      return closeSheet()
+    case 'refresh':
+      return sync()
+    case 'category': {
+      const old = $('main').querySelector('nav').scrollLeft
+      category = n
+      render()
+      $('main').querySelector('nav').scrollLeft = old
+      return
+    }
+    case 'details':
+      return details(dish(id))
+    case 'custom':
+      return change(id, 1, val('custom'))
+    case 'plus':
+    case 'minus':
+      return change(id, a === 'plus' ? 1 : -1)
+    case 'inc':
+    case 'dec':
+      return change(mine()[id].id, a === 'inc' ? 1 : -1, '', id)
+    case 'merge':
+      await mergeCart()
+      return basket()
+    case 'discard':
+      local.cart = []
+      save()
+      return basket()
+    case 'combine': {
+      const d = dish(id),
+        xs = mine().map((x) => ({ ...x }))
+      for (const component of d.parts) xs.find((x) => x.id === component && !x.note).q--
+      const combined = xs.filter((x) => x.q > 0).concat({ id, q: 1, name: d.name, price: d.price, note: '' })
+      if (live()) {
+        await call('cart', { items: combined, revision: session.revision })
+        await sync()
+      } else {
+        local.cart = combined
+        save()
+      }
+      render()
+      return basket()
+    }
+    case 'join':
+      return choice(true)
+    case 'checkout':
+      return choice()
+    case 'connect':
+      return connect(n)
+    case 'clearMine':
+      if (live()) return mutate('clearCart', { revision: session.revision }, basket)
+      local.cart = []
+      save()
+      render()
+      return closeSheet()
+    case 'clearAll':
+      return confirmAction(
+        'Clear unsubmitted items?',
+        'This removes the shared draft for every diner. Placed orders stay on the bill.',
+        'clearYes',
+        n,
+      )
+    case 'clearYes':
+      return mutate('clearCart', { sid, revision: Number(part) })
+    case 'reopen':
+      return confirmAction(
+        'Reopen this table?',
+        'Check with the diners that no transfer is in progress. The current split will be removed.',
+        'reopenYes',
+        n,
+      )
+    case 'reopenYes':
+      return mutate('reopen', { sid })
+    case 'cart':
+      return basket()
+    case 'table':
+      return tableInfo()
+    case 'order': {
+      await call('order', { revision: id, note: val('ticketNote') })
+      local.token = random()
+      save()
+      closeSheet()
+      await sync()
+      return tracking()
+    }
+    case 'track':
+      return tracking()
+    case 'help':
+      return help()
+    case 'helpSend':
+      return mutate('help', { kind: n }, () => toast('Request sent to staff'))
+    case 'release':
+      await call('close')
+    case 'fresh':
+      local = fresh()
+      save()
+      closeSheet()
+      await sync()
+      return render()
+    case 'bill':
+      return billing()
+    case 'finalise':
+      return mutate('bill', { sid: n, mode: val('mode'), parts: num('parts') }, () =>
+        guest() ? billing() : manage(data.visits.find((x) => x.id === n)),
+      )
+    case 'upi': {
+      const x = session.shares.find((x) => x.i === id),
+        r = await call('pay', { i: id })
+      show(
+        'Pay ' + money(x.amount / 100),
+        '<p>Check payee <b>' +
+          esc(session.payee) +
+          '</b><br>' +
+          esc(session.upi) +
+          '</p><img class="qr" alt="UPI payment QR" src="' +
+          esc(r.qr) +
+          '">' +
+          actions('<a class="btn primary" href="' + esc(r.uri) + '">Open UPI app</a>') +
+          input(
+            'After paying, enter 12-digit UPI reference',
+            'ref',
+            '',
+            'text',
+            'inputmode="numeric" maxlength=12',
+          ) +
+          actions(btn('Send for verification', 'report', id)) +
+          '<small>Never enter a PIN or OTP here. Your payment stays pending until the owner confirms it.</small>',
+      )
+      return
+    }
+    case 'report':
+      return mutate('report', { i: id, ref: val('ref') }, billing)
+    case 'feedback':
+      return show(
+        'How was your meal?',
+        select(
+          'Rating',
+          'stars',
+          [5, 4, 3, 2, 1].map((x) => [x, '★'.repeat(x)]),
+        ) +
+          note('comment', 'Tell us about your visit', '', 240) +
+          actions(primary('Submit feedback', 'review')),
+      )
+    case 'review':
+      return mutate('feedback', { stars: num('stars'), text: val('comment') }, () =>
+        toast('Thank you for your feedback'),
+      )
+    case 'receipt':
+      return receipt()
+    case 'print':
+      return window.print()
+    case 'download': {
+      const file = new Blob(
+        [
+          '<!doctype html><meta charset="utf-8"><title>Receipt</title><style>body{max-width:540px;margin:40px auto;font:16px system-ui}.spread{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}</style>' +
+            printBody,
+        ],
+        { type: 'text/html' },
+      )
+      const el = document.createElement('a')
+      el.href = URL.createObjectURL(file)
+      el.download = 'receipt-' + session.id.slice(0, 10) + '.html'
+      el.click()
+      setTimeout(() => URL.revokeObjectURL(el.href), 1500)
+      return
+    }
+    case 'tab':
+      return loadTab(n)
+    case 'days':
+      days = id
+      return loadTab('Insights')
+    case 'chime':
+      if (sound) {
+        await sound.close()
+        sound = null
+      } else {
+        sound = new AudioContext()
+        await sound.resume()
+        ping()
+      }
+      return render()
+    case 'advance':
+      return mutate('advance', { id: Number(sid), state: Number(part) })
+    case 'cancel':
+      return confirmAction(
+        'Cancel #' + id + '?',
+        'Cooking already started counts as waste. Unstarted ingredients return to stock.',
+        'cancelYes',
+        id + '|' + data.orders.find((o) => o.id === id).state,
+      )
+    case 'cancelYes':
+      return mutate('cancel', { id: Number(sid), state: Number(part) })
+    case 'done':
+      return mutate('resolveRequest', { sid, at: Number(part) })
+    case 'manage':
+      return manage(visit)
+    case 'closeTable':
+      return confirmAction(
+        'Close this table?',
+        'Any unsubmitted cart and waiter requests will be cleared.',
+        'closeYes',
+        n,
+      )
+    case 'closeYes':
+      return mutate('close', { sid })
+    case 'clean':
+      return mutate('clean', { table: id })
+    case 'checkpay': {
+      const x = visit.shares.find((x) => x.i === Number(part))
+      activeShare = { sid, i: x.i, amount: x.amount, ref: x.ref || '' }
+      return confirmAction(
+        'Confirm ' + money(x.amount / 100) + ' received?',
+        x.pending
+          ? 'Verify reference ' + esc(x.ref) + ' and amount in your bank first.'
+          : 'Only confirm after collecting this amount at the counter.',
+        'settle',
+        '',
+      )
+    }
+    case 'settle':
+      return mutate('settle', activeShare, () => manage(data.visits.find((x) => x.id === activeShare.sid)))
+    case 'reject':
+      return mutate('reject', { sid, i: Number(part) }, () => manage(data.visits.find((x) => x.id === sid)))
+    case 'pause':
+      return mutate('pause', { open: !data.open })
+    case 'edit':
+      return edit(dish(id))
+    case 'pin':
+      return mutate('special', { id })
+    case 'saveDish': {
+      const recipe = {}
+      if (!dish(id)?.parts)
+        Object.keys(data.stock).forEach((k, i) => {
+          if (num('r' + i)) recipe[k] = num('r' + i)
+        })
+      return mutate('dish', {
+        id,
+        name: val('dishname'),
+        category: val('category'),
+        price: num('price'),
+        minutes: num('minutes'),
+        spice: num('spice'),
+        ingredients: val('ingredients'),
+        veg: $('veg').checked,
+        available: $('listed').checked,
+        recipe,
+      })
+    }
+    case 'stock':
+      return inventory(n)
+    case 'saveStock':
+      return mutate('stock', {
+        kind: val('kind'),
+        qty: num('quantity'),
+        previous: id,
+        cost: num('cost'),
+        min: num('min'),
+        name: val('ingredient'),
+      })
+    case 'brand':
+      return brand()
+    case 'saveBrand':
+      return mutate('profile', {
+        name: val('name'),
+        tagline: val('tagline'),
+        accent: val('accent'),
+        tables: num('tables'),
+        upi: val('upi'),
+        payee: val('payee'),
+      })
+    case 'newVenue':
+      return show(
+        'New restaurant',
+        input('Name', 'venueName') +
+          input('Address · lowercase letters, numbers and hyphens', 'slug') +
+          msg('Starts a 14-day trial with its own demo menu, inventory and staff access.') +
+          actions(primary('Create restaurant', 'createVenue')),
+      )
+    case 'createVenue':
+    case 'rotateYes': {
+      const r = await call(
+        a === 'createVenue' ? 'createVenue' : 'rotateKeys',
+        a === 'createVenue' ? { slug: val('slug'), name: val('venueName') } : { slug: n },
+      )
+      access(r)
+      return loadTab('Settings')
+    }
+    case 'subscription':
+      return subscription(venues.find((x) => x.slug === n))
+    case 'renew':
+      return mutate(
+        'subscribe',
+        { slug: n, tier: val('tier'), paused: $('paused').checked, days: num('days'), fee: num('fee') },
+        () => loadTab('Settings'),
+      )
+    case 'rotate':
+      return confirmAction(
+        'Replace staff links?',
+        'Both current owner and kitchen links for ' + esc(n) + ' will stop working.',
+        'rotateYes',
+        n,
+      )
+  }
+}
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('button[data-a]')
+  if (!el || busy || el.disabled) return
+  busy = true
+  seq++
+  try {
+    await act(el.dataset.a, el.dataset.n || '')
+  } catch (err) {
+    toast(err.message)
+    try {
+      await sync()
+    } catch {}
+  } finally {
+    busy = false
+  }
+})
+document.addEventListener('visibilitychange', refresh)
+let lastPoll = 0
+setInterval(() => {
+  const interval =
+    guest() && (!session || session.closed) && !data.orders.some((o) => o.state < 3) ? 30000 : 4000
+  if (Date.now() - lastPoll >= interval) {
+    lastPoll = Date.now()
+    refresh()
+  }
+}, 4000)
+refresh()

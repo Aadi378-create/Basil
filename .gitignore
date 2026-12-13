@@ -6,3 +6,7 @@ node_modules/
 generated/
 *.log
 *.pem
+
+public/*.webp
+paintings/*.b64
+*.db*

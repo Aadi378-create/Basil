@@ -1,0 +1,111 @@
+import QR from 'qrcode/lib/core/qrcode.js'
+import { check, guest, key } from './core.mjs'
+const headers = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+}
+function html(s) {
+  return new Response(s, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } })
+}
+function qr(target) {
+  const { modules: m } = QR.create(target, { errorCorrectionLevel: 'M' })
+  let path = ''
+  for (let y = 0; y < m.size; y++)
+    for (let x = 0; x < m.size; x++) if (m.get(y, x)) path += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z'
+  return (
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" viewBox="0 0 ' +
+        (m.size + 8) +
+        ' ' +
+        (m.size + 8) +
+        '"><rect width="100%" height="100%" fill="white"/><path d="' +
+        path +
+        '"/></svg>',
+    )
+  )
+}
+
+const sha = async (value) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('')
+export async function route(request, env, page, call) {
+  const url = new URL(request.url),
+    match = url.pathname.match(/^\/r\/([a-z][a-z0-9-]{2,31})(?:\/(cards))?\/?$/)
+  const slug = match?.[1] || 'basil',
+    root = slug === 'basil',
+    prefix = root ? '' : '/r/' + slug
+  const valid = (k) => typeof k === 'string' && /^[a-f0-9]{48,128}$/.test(k)
+  const configured = valid(env.OWNER_KEY) && valid(env.CHEF_KEY) && env.CHEF_KEY !== env.OWNER_KEY
+  const json = (v, status = 200) => Response.json(v, { status, headers })
+  try {
+    if (url.pathname === '/health') return json({ version: 5, configured })
+    if (!match && !['/', '/menu', '/cards'].includes(url.pathname))
+      return new Response('Not found', { status: 404 })
+    const cards = url.pathname.endsWith('/cards')
+    if (request.method === 'GET' && !cards) return html(page)
+    if (
+      request.method !== 'GET' &&
+      (request.method !== 'POST' ||
+        request.headers.get('origin') !== url.origin ||
+        request.headers.get('content-type') !== 'application/json' ||
+        Number(request.headers.get('content-length') || Infinity) > 16000)
+    )
+      return json({ error: 'Access denied' }, 403)
+    const b = cards ? { action: 'read', auth: guest } : await request.json()
+    check(b && typeof b.auth === 'string' && b.auth.length <= 128 && b.action !== 'resolve')
+    let role = 'guest',
+      plan = null,
+      enabled = configured
+    if (root) {
+      if (configured && b.auth === env.OWNER_KEY) role = 'owner'
+      else if (configured && b.auth === env.CHEF_KEY) role = 'chef'
+    } else {
+      const tenant = await call('basil', { action: 'resolve', slug }, { internal: true })
+      check(tenant, 'Check restaurant address')
+      const { admin, kitchen, ledger, ...p } = tenant
+      plan = p
+      enabled = enabled && !p.paused && p.expires > Date.now()
+      const digest = await sha(b.auth)
+      if (digest === admin) role = 'owner'
+      if (digest === kitchen) role = 'chef'
+    }
+    check(role !== 'guest' || b.auth === guest)
+    const ctx = { role, slug, enabled, plan }
+    let links
+    if (root && role === 'owner' && ['rotateKeys', 'createVenue'].includes(b.action)) {
+      const owner = key(),
+        chef = key()
+      ctx.keys = { admin: await sha(owner), kitchen: await sha(chef) }
+      links = { owner, chef }
+    }
+    delete b.auth
+    const result = await call(slug, b, ctx)
+    if (cards) {
+      const { name, tables } = result.profile
+      const title = name.replace(/[<>&"]/g, '')
+      const src = qr(url.origin + prefix + '/')
+      return html(
+        `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button{display:none}}</style><button onclick="print()">Print / Save PDF</button><main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><img src="' + src + '"><h2>Table ' + (i + 1) + '</h2>Select this table at checkout</article>').join('')}</main>`,
+      )
+    }
+    if (b.action === 'pay') result.qr = qr(result.uri)
+    if (links) result.links = links
+    return json(result)
+  } catch (e) {
+    return json(
+      {
+        error:
+          /^(Ordering paused|Choose |Menu changed|Check |Limit |Already |Please |Ticket already|Access denied)/.test(
+            e.message,
+          )
+            ? e.message
+            : 'Unable to process request',
+      },
+      400,
+    )
+  }
+}
