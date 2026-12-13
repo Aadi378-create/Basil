@@ -180,6 +180,15 @@ function entrance(){
  let busy=false
  function paint(){
  busy=false
+ if(!scene.isConnected)return
+ const past=scrollY-scene.offsetHeight
+ if(past>=-1){
+  removeEventListener('scroll',queuePaint)
+  removeEventListener('resize',fit)
+  scene.remove()
+  scrollTo({top:Math.max(0,past),behavior:'instant'})
+  return
+ }
  const p=scrollY/Math.max(1,scene.offsetHeight-stage.offsetHeight)
  const door=ease(p,.035,.29),zoom=ease(p,0,.48),inside=ease(p,.18,.61),up=ease(p,.55,.76),open=ease(p,.75,.92),end=ease(p,.92,1)
  const z=1+(Math.min(4.1,Math.max(2.6,width/fw*4.1))-1)*zoom*zoom
@@ -208,7 +217,8 @@ function entrance(){
  room.style.width=rw+'px'
  paint()
  }
- addEventListener('scroll',()=>{if(!busy){busy=true;requestAnimationFrame(paint)}},{passive:true})
+ function queuePaint(){if(!busy){busy=true;requestAnimationFrame(paint)}}
+ addEventListener('scroll',queuePaint,{passive:true})
  addEventListener('resize',fit);fit()
 }
 const theme=document.createElement('style')
