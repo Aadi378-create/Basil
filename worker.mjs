@@ -18,7 +18,15 @@ export default {async fetch(request,env){
  return new Response('Not found',{status:404})
  }
  if(request.method!=='POST'||url.pathname!=='/'||request.headers.get('origin')!==url.origin||request.headers.get('content-type')!=='application/json'||Number(request.headers.get('content-length')||Infinity)>16000)return new Response(null,{status:403})
- return env.SERVICE.getByName('basil').fetch(request)
+ // Check the current deployment's secrets for each request, before routing to storage.
+ const valid=k=>typeof k==='string'&&/^[a-f0-9]{48,128}$/.test(k)
+ const enabled=valid(env.OWNER_KEY)&&valid(env.CHEF_KEY)&&env.OWNER_KEY!==env.CHEF_KEY
+ const input=await request.json().catch(()=>null)
+ if(!input||typeof input.auth!=='string')return Response.json({error:'Access denied'},{status:403,headers})
+ const role=enabled&&input.auth===env.OWNER_KEY?'owner':enabled&&input.auth===env.CHEF_KEY?'chef':'guest'
+ if(role==='guest'&&input.auth!=='basil-public-guest-00000000000000000')return Response.json({error:'Access denied'},{status:403,headers})
+ if(role!=='guest')input.auth=role
+ return env.SERVICE.getByName('basil').fetch(new Request(request.url,{method:'POST',body:JSON.stringify({input,enabled})}))
 }}
 export class DiningRoom extends DurableObject{
  constructor(ctx,env){
@@ -29,18 +37,14 @@ export class DiningRoom extends DurableObject{
  const result=sql.exec(q,...p)
  return {changes:result.rowsWritten,lastInsertRowid:q.startsWith('INSERT INTO orders')?all('SELECT last_insert_rowid() AS id')[0].id:null}
  }
- const valid=k=>typeof k==='string'&&/^[a-f0-9]{48,128}$/.test(k)
- const admin=valid(env.OWNER_KEY)?env.OWNER_KEY:Symbol()
- const chef=valid(env.CHEF_KEY)&&env.CHEF_KEY!==admin?env.CHEF_KEY:Symbol()
- this.api=ctx.storage.transactionSync(()=>create(sql,all,run,admin,chef))
- this.enabled=typeof admin==='string'&&typeof chef==='string'
+ this.api=ctx.storage.transactionSync(()=>create(sql,all,run,'owner','chef'))
  }
  async fetch(request){
  try{
- const b=await request.json()
- if(!this.enabled&&b.action==='order')throw Error('Ordering paused')
+ const {input:b,enabled}=await request.json()
+ if(!enabled&&b.action==='order')throw Error('Ordering paused')
  const value=this.api(b)
- if(!this.enabled&&b.action==='read')value.open=false
+ if(!enabled&&b.action==='read')value.open=false
  return Response.json(value,{headers})
  }catch(e){
  const safe=/^(Ordering paused|Choose table|Menu changed|Check |Limit |Already |Please ask|Ticket already|Access denied)/
