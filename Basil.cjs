@@ -171,6 +171,7 @@ function entrance(){
  body{background:#fffbf4}header b{color:#1d4c38}section{background:linear-gradient(115deg,#163c31,#2c5943)}article[data-kind]{border:1px solid #eae1d4;box-shadow:0 5px 22px #60412508;transition:transform .2s}article[data-kind=Combos]{background:linear-gradient(140deg,#fff4df,#ffe5ba)}
  article[data-kind] i{width:66px;height:66px}article[data-kind] h2{font-family:Georgia;line-height:1.22}article[data-kind] p{clear:both;padding-top:10px}article[data-kind] p small{background:#fff9;padding:5px;border-radius:8px}button.primary{background:#b34125;color:white}nav button{border-color:#e7ded0}nav{scrollbar-width:thin}@media(hover:hover){article[data-kind]:hover{transform:translateY(-3px)}}@media(max-width:560px){section button{white-space:normal;text-align:left}article[data-kind] i{width:54px;height:54px}}
  </style><div id="stage">${deco}<div id="book"><div class="paper">✦<br>Pizza<br>Pasta<br>Dolci</div><div class="leaf"><div class="inside"><em>Buon appetito!</em></div><div class="cover">✦<b>Basil</b><span>MENU</span></div></div></div><div id="hint">Scroll to step inside</div></div>`
+ document.head.append(scene.querySelector('style'))
  document.body.prepend(scene)
  history.scrollRestoration='manual'
  scrollTo(0,0)
