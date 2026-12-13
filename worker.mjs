@@ -13,6 +13,7 @@ function qr(target){
 export default {async fetch(request,env){
  const url=new URL(request.url)
  if(request.method==='GET'){
+ if(url.pathname==='/health')return Response.json({version:2,configured:[env.OWNER_KEY,env.CHEF_KEY].every(k=>typeof k==='string'&&/^[a-f0-9]{48,128}$/.test(k))&&env.OWNER_KEY!==env.CHEF_KEY},{headers})
  if(url.pathname==='/cards')return html(cards(url.origin,qr(url.origin+'/')))
  if(['/','/menu'].includes(url.pathname))return html(page)
  return new Response('Not found',{status:404})
@@ -26,7 +27,7 @@ export default {async fetch(request,env){
  const role=enabled&&input.auth===env.OWNER_KEY?'owner':enabled&&input.auth===env.CHEF_KEY?'chef':'guest'
  if(role==='guest'&&input.auth!=='basil-public-guest-00000000000000000')return Response.json({error:'Access denied'},{status:403,headers})
  if(role!=='guest')input.auth=role
- return env.SERVICE.getByName('basil').fetch(new Request(request.url,{method:'POST',body:JSON.stringify({input,enabled})}))
+ return env.SERVICE.getByName('basil').fetch(new Request(request.url,{method:'POST',body:JSON.stringify({...input,enabled})}))
 }}
 export class DiningRoom extends DurableObject{
  constructor(ctx,env){
@@ -41,7 +42,7 @@ export class DiningRoom extends DurableObject{
  }
  async fetch(request){
  try{
- const {input:b,enabled}=await request.json()
+ const b=await request.json(),enabled=b.enabled===true
  if(!enabled&&b.action==='order')throw Error('Ordering paused')
  const value=this.api(b)
  if(!enabled&&b.action==='read')value.open=false
