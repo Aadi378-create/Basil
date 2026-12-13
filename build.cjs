@@ -22,3 +22,16 @@ const cards=part('<!doctype html><title>Basil','\x60)')
 fs.mkdirSync('generated',{recursive:true})
 fs.writeFileSync('generated/menu.html',html)
 fs.writeFileSync('generated/core.mjs','export function create(db,all,run,owner,chef){\nconst guest="basil-public-guest-00000000000000000";db.exec('+JSON.stringify(schema)+');\n'+service+'\nreturn api}\nexport function cards(lan,src){return \x60'+cards+'\x60}')
+
+async function renderArtwork(){
+ let sharp
+ try {sharp=require('sharp')} catch {
+  require('node:child_process').execSync('npm install --prefix .art-tools --no-audit --no-fund --no-save sharp@0.34.5',{stdio:'inherit'})
+  sharp=require('./.art-tools/node_modules/sharp')
+ }
+ fs.mkdirSync('public',{recursive:true})
+ for(const name of ['front','room']){
+  await sharp('paintings/'+name+'.png').webp({quality:87,effort:5}).toFile('public/'+name+'.webp')
+ }
+}
+renderArtwork().catch(error=>{console.error(error);process.exitCode=1})

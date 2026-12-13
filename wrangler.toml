@@ -14,3 +14,5 @@ new_sqlite_classes = ["DiningRoom"]
 type = "Text"
 globs = ["**/*.html"]
 fallthrough = true
+[assets]
+directory = "./public"
