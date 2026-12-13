@@ -116,67 +116,126 @@ function client(){
 function entrance(){
  const scene=document.createElement('div')
  scene.id='arrival'
- const repeat=(n,draw)=>Array.from({length:n},(_,i)=>draw(i)).join('')
- scene.innerHTML=`<style>
- #arrival{height:310vh;background:#ffd6a1}#stage{position:sticky;top:0;height:100dvh;overflow:hidden;background:#ffdfac;perspective:900px}
- #stage svg{width:100%;height:100%;display:block}#stage g{transform-box:view-box;transform-origin:500px 410px}
- #hint{position:absolute;bottom:4%;left:50%;transform:translateX(-50%);background:#163c30;color:#fff7dc;padding:12px 23px;border-radius:40px;font:italic 19px Georgia;white-space:nowrap}
- #book{position:absolute;left:50%;top:50%;width:min(36vw,255px);aspect-ratio:.71;background:#fff9e6;box-shadow:0 20px 60px #3217;transform-style:preserve-3d}
- #book div{position:absolute;inset:0;background:#184639;color:#ffdc91;transform-origin:left;display:grid;place-content:center;text-align:center;outline:1px solid #e4b860;outline-offset:-10px;font:italic bold clamp(28px,6vw,64px) Georgia;backface-visibility:hidden}
- #book span{font:14px system-ui;letter-spacing:4px}#book:before{content:'';position:absolute;inset:0 100% 0 -100%;background:#fff9e6;transform:rotateY(var(--fold));transform-origin:right;backface-visibility:hidden}
- #book:after{content:'';position:absolute;inset:18% 14%;background:repeating-linear-gradient(#aa8d62 0 2px,transparent 2px 21px);opacity:var(--ink);pointer-events:none}
- article[data-kind] i{float:right;font:32px system-ui;margin-left:8px}article[data-kind=Combos]{background:#fff0d6;border-color:#f4d8ad}article[data-kind] p small{color:#226645}article[data-kind] h2{font-size:23px}article[data-kind] p{gap:5px;flex-wrap:wrap}
- </style><div id="stage"><svg viewBox="0 0 1000 800" preserveAspectRatio="xMidYMid slice" aria-label="Basil trattoria at sunset">
- <defs><linearGradient id="wall" x2="0" y2="1"><stop stop-color="#ffdd9b"/><stop offset="1" stop-color="#c66242"/></linearGradient>
- <pattern id="tiles" width="100" height="60" patternUnits="userSpaceOnUse"><rect width="100" height="60" fill="#ffe2b0"/><path fill="#bf6948" d="M0 0h50v30H0zM50 30h50v30H50z"/></pattern>
- <g id="pot"><path fill="#ad482d" d="M-33 0H33L23 60H-23Z"/><rect x="-39" y="-7" width="78" height="13" rx="4" fill="#ed8552"/>${repeat(13,i=>'<ellipse cx="0" cy="-50" rx="13" ry="'+(35+i%4*9)+'" transform="rotate('+(i*12-72)+')" fill="'+['#204c39','#52774b','#75904f'][i%3]+'"/>')}</g>
- <g id="lamp"><path stroke="#412c26" stroke-width="4" d="M0 0V220"/><circle cy="225" r="65" fill="#fff0a0" opacity=".16"/><circle cy="220" r="28" fill="#fff3aa"/><path fill="#1b483a" d="M-56 220Q0 124 56 220Z"/></g></defs>
- <g id="room"><rect width="1000" height="800" fill="url(#wall)"/><rect y="410" width="1000" height="200" fill="#284b3c"/><rect y="560" width="1000" height="240" fill="url(#tiles)"/>
- ${repeat(5,i=>'<g transform="translate('+(i*220+60)+' 0)"><path d="M-78 424V284A78 78 0 0 1 78 284V424Z" fill="#ffe6af" stroke="#7e422a" stroke-width="12"/><circle cy="296" r="40" fill="#ffab54"/><path d="M-76 420V336Q0 420 76 309V420" fill="#628059"/><path stroke="#91492f" stroke-width="6" d="M0 206V422M-78 324H78"/></g>')}
- <use href="#lamp" x="500"/><use href="#lamp" x="230"/><use href="#lamp" x="770"/>
- <path d="M380 675V498Q500 405 620 498V675" stroke="#673926" fill="#c67943" stroke-width="15"/><ellipse cx="500" cy="754" rx="382" ry="185" fill="#87482e"/><ellipse cx="500" cy="726" rx="380" ry="177" fill="#f5ba78"/>
- <ellipse cx="500" cy="720" rx="166" ry="79" fill="#fff4cf" stroke="#cf8352" stroke-width="6"/><use href="#pot" transform="translate(632 561) scale(.72)"/>
+ let seed=903
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+ const many=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('')
+ const pair=f=>f(-1)+f(1)
+ const use=(id,x,y,s=1)=>'<use href="#'+id+'" transform="translate('+x+' '+y+') scale('+s+')"/>'
+ const gradient=(name,...colors)=>'<linearGradient id="'+name+'" x2="0" y2="1">'+colors.map((c,i)=>'<stop offset="'+i/(colors.length-1)+'" stop-color="'+c+'"/>').join('')+'</linearGradient>'
+ const flowers=many(37,i=>{
+ const x=~~(rand()*400-200),y=~~(rand()*88+65*Math.abs(x)/200)
+ return '<g transform="translate('+x+' '+y+') rotate('+~~(rand()*130-65)+')"><ellipse rx="11" ry="28" fill="'+['#1f4938','#31503c','#53693d','#172e29'][i%4]+'"/>'+ (i%3?'':'<path d="M0 0Q-34-6-8-21Q4-40 13-12Q36 6 0 0" fill="'+['#d34153','#ff8477','#a22345'][i%3||i%5%3]+'"/><circle r="3" fill="#ffd798"/>')+'</g>'
+ })
+ const bulbs=many(17,i=>{const x=i*115-920,y=12+108*(1-Math.cos(x/310))/2;return use('bulb',x,y,.75)})
+ const awning=many(25,i=>{const x=(i-12)*62;return '<path d="M'+x+' 247h62l'+((x+62)*.09)+' 95v14q-34 41-67.58 0v-14Z" fill="'+(i%2?'url(#wine)':'url(#linen)')+'"/>'})
+ const deco=`<svg viewBox="-900 0 1800 960" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Basil, an Italian trattoria at dusk">
+ <defs>
+ ${gradient('pine','#294c40','#102f2c','#091e20')}
+ ${gradient('wine','#812832','#d04d39','#8c2930')}
+ ${gradient('linen','#c3a67b','#fff1c7','#d5ae78')}
+ ${gradient('glass','#461f27','#ce6534','#ffbe60','#603526')}
+ ${gradient('sky','#393259','#b8606c','#ff9e64','#ffce82')}
+ ${gradient('bay','#bd6970','#423f60','#122f42')}
+ ${gradient('floor','#775044','#302933')}
+ ${gradient('wood','#2c1b24','#944736','#51282b')}
+ <radialGradient id="halo"><stop stop-color="#ffef92" stop-opacity=".95"/><stop offset=".28" stop-color="#ffb345" stop-opacity=".5"/><stop offset="1" stop-color="#ff9d32" stop-opacity="0"/></radialGradient>
+ <radialGradient id="shade" r=".68"><stop offset=".48" stop-color="#120f1e" stop-opacity="0"/><stop offset="1" stop-color="#070a1a" stop-opacity=".55"/></radialGradient>
+ <pattern id="pavers" width="180" height="52" patternUnits="userSpaceOnUse"><path d="M0 0H180M0 26H180M45 0V26M135 26V52" fill="none" stroke="#efab67" opacity=".22"/></pattern>
+ <g id="bulb"><circle r="42" fill="url(#halo)"/><circle r="6" fill="#fff6bb"/></g>
+ <g id="light"><circle r="133" fill="url(#halo)"/><path fill="#241e1c" d="M-32-32L0-59 32-32 22 36H-22Z"/><path fill="#ffde82" d="M-25-27H25L16 28H-16Z"/><path stroke="#794329" stroke-width="3" d="M0-28V28"/>${use('bulb',0,1,1.6)}</g>
+ <g id="leaves">${flowers}</g>
+ <g id="tree"><ellipse rx="81" ry="12" fill="#160e1a" opacity=".48"/><path d="M-57-102H57L39-4Q0 9-39-4Z" fill="url(#wine)"/><path stroke="#ea9963" stroke-width="7" d="M-61-99H61"/><path stroke="#493221" stroke-width="9" fill="none" d="M0-102Q-32-160 7-252M-10-165L45-218M-10-151L-56-200"/>${many(105,i=>'<ellipse transform="translate('+~~(Math.cos(i*2.4)*Math.sqrt(i)*8)+' '+~~(-240+Math.sin(i*2.4)*Math.sqrt(i)*10)+') rotate('+~~(rand()*180)+')" rx="8" ry="22" fill="'+['#263e28','#66753e','#334d31','#81924a','#112e26'][i%5]+'"/>')}${many(10,i=>'<circle cx="'+~~(Math.cos(i*4)*55)+'" cy="'+~~(-230+Math.sin(i*4)*72)+'" r="9" fill="#ffad3d"/>')}</g>
+ <g id="pendant"><path stroke="#2c1721" stroke-width="5" d="M0-440V0"/><circle r="125" fill="url(#halo)"/><ellipse rx="39" ry="18" fill="#ffecaa"/><path d="M-58 0Q-52-44-12-46V-58H12V-46Q52-44 58 0Z" fill="#34222a" stroke="#d29850" stroke-width="3"/></g>
+ <g id="candle"><circle cy="-58" r="90" fill="url(#halo)"/><rect x="-11" y="-44" width="22" height="44" rx="3" fill="url(#linen)"/><path d="M0-45Q-14-48 1-75Q14-48 0-45" fill="#fff9c9"/><ellipse rx="22" ry="5" fill="#945132"/></g>
+ <g id="window"><rect x="-207" y="366" width="414" height="410" fill="url(#glass)"/>${pair(d=>use('pendant',d*99,494,.76))}
+ ${many(12,i=>'<path d="M'+(i*33-196)+' 718v-54h5v-17h7v17h5v54" fill="#39262a" opacity=".85"/>')}
+ <path fill="#102724" d="M-212 370H212V772H-212Z M-190 739H190V523Q190 406 0 406T-190 523Z" fill-rule="evenodd"/>
+ <path stroke="#17302a" stroke-width="12" d="M0 385V753M-190 596H190M-116 411V750M116 411V750"/>
+ <path d="M-194 739V523Q-194 402 0 402T194 523V739" fill="none" stroke="#c09154" stroke-width="3"/>${use('leaves',0,687,.88)}</g>
+ <g id="chair"><path d="M-43 0L-52-144Q0-198 52-144L43 0M-48-58H48" stroke="#542b20" stroke-width="10" fill="none"/><path d="M-38-143Q0-172 38-143V-79H-38Z" fill="#c68448" stroke="#f4c085" stroke-width="3"/></g>
+ <g id="bistro">${pair(d=>use('chair',d*108,0))}<path d="M0-108V0M-56 0H56" stroke="#191f22" stroke-width="13"/><ellipse cy="-110" rx="119" ry="18" fill="#ffe2a8"/><path d="M-119-110Q0-80 119-110L137-37Q0-4-137-37Z" fill="url(#linen)"/>${use('candle',0,-111)}</g>
+ </defs>
+ <g id="room">
+ <rect x="-1900" width="3800" height="1000" fill="url(#wood)"/>
+ <rect x="-950" y="90" width="1900" height="390" fill="url(#sky)"/>
+ <circle cx="78" cy="363" r="69" fill="#ffe5a0"/><rect x="-950" y="446" width="1900" height="350" fill="url(#bay)"/>
+ <path d="M-900 471V216L-481 310L-303 267L-156 376L-59 408L-18 450Z M900 482V263L445 249L227 362L119 414L63 451Z" fill="#64415a"/>
+ ${many(102,i=>{const x=~~(rand()*550+130)*(i%2?1:-1),y=~~(470-rand()*Math.min(125,(Math.abs(x)-110)*.52));return '<rect x="'+x+'" y="'+y+'" width="29" height="42" fill="'+['#955052','#783848','#c46f57','#4d3850'][i%4]+'"/><path stroke="#ffcd72" stroke-width="5" d="M'+(x+7)+' '+(y+7)+'v8m10-8v8"/>'})}
+ ${many(65,i=>'<ellipse cx="'+~~(80+rand()*135-67)+'" cy="'+(451+i*2)+'" rx="'+~~(rand()*32)+'" ry="1" fill="#ffb878" opacity=".52"/>')}
+ <path fill="url(#wood)" fill-rule="evenodd" d="M-1800 0H1800V1000H-1800Z ${[-1,0,1].map(i=>'M'+(i*466-205)+' 600V329a205 205 0 0 1 410 0V600Z').join(' ')}"/>
+ ${[-1,0,1].map(i=>'<path d="M'+(i*466-210)+' 600V329a210 210 0 0 1 420 0V600" fill="none" stroke="#edac6a" stroke-width="7"/>').join('')}
+ ${pair(d=>use('pendant',d*233,303)+use('bistro',d*463,749,1.1)+use('tree',d*295,735,.83))}
+ <ellipse cy="919" rx="655" ry="333" fill="url(#linen)"/><ellipse cy="850" rx="260" ry="126" fill="#fff3cc" stroke="#985634" stroke-width="4"/>
+ ${pair(d=>use('candle',d*190,667,1.3)+'<path d="M'+d*275+' 745v185" stroke="#9a6e4d" stroke-width="14" stroke-linecap="round"/>')}
  </g>
- <g id="front" fill-rule="evenodd"><path fill="#f5bc85" d="M-500 -500H1500V1300H-500Z M399 680V360H601V680Z"/>
- ${repeat(2,i=>'<g transform="translate('+(i?730:80)+' 0)"><rect y="330" width="190" height="278" rx="8" fill="#194436"/><rect x="12" y="345" width="166" height="248" fill="url(#wall)"/><use href="#lamp" transform="translate(95 340) scale(.56)"/><path stroke="#194436" stroke-width="10" d="M95 339V600M0 470H190"/><use href="#pot" x="95" y="604"/></g>')}
- <path fill="#224937" d="M370 680V315H630V680H600V360H400V680Z"/>
- ${repeat(2,i=>'<g id="door'+i+'"><rect x="'+(400+i*100)+'" y="350" width="100" height="330" fill="#235442" stroke="#153e31" stroke-width="5"/><rect x="'+(412+i*100)+'" y="370" width="76" height="201" rx="35" fill="url(#wall)"/><circle cx="'+(i?515:485)+'" cy="536" r="7" fill="#ffce70"/></g>')}
- <rect x="0" y="75" width="1000" height="145" fill="#153e31"/><text x="500" y="181" text-anchor="middle" fill="#fff1c9" font-family="Georgia" font-weight="bold" font-style="italic" font-size="112">Basil</text>
- ${repeat(21,i=>'<path fill="'+(i%2?'#fff0cf':'#d34e32')+'" d="M'+(i*50-25)+' 220h50v78a25 25 0 0 1-50 0Z"/>')}
- <use href="#pot" x="332" y="616"/><use href="#pot" x="668" y="616"/><rect y="680" width="1000" height="160" fill="url(#tiles)"/>
- </g></svg><div id="book"><div>Basil<span>MENU</span></div></div><div id="hint">Scroll to step inside</div></div>`
+ <g id="front">
+ <path fill="url(#pine)" fill-rule="evenodd" d="M-1900-500H1900V1300H-1900Z M-155 360H155V797H-155Z"/>
+ <rect x="-1900" y="797" width="3800" height="700" fill="url(#floor)"/><rect x="-1900" y="797" width="3800" height="350" fill="url(#pavers)"/>
+ ${pair(d=>use('window',d*465,0)+use('window',d*912,0)+use('light',d*207,462,.81))}
+ <rect x="-166" y="352" width="332" height="450" fill="none" stroke="#926242" stroke-width="14"/>
+ ${pair(d=>'<g id="wing'+(d+1)+'" transform="translate('+d*78+' 0)"><rect x="-78" y="356" width="156" height="440" fill="#163831" stroke="#081e20" stroke-width="6"/><path d="M-62 666V494a62 62 0 0 1 124 0V666Z" fill="url(#glass)" stroke="#e6ad68" stroke-width="3"/><path d="M0 432V666M-62 550H62" stroke="#18352f" stroke-width="7"/><rect x="-61" y="688" width="122" height="85" fill="#112e27" stroke="#aa864e" stroke-width="3"/><rect x="'+(-d*58-4)+'" y="592" width="8" height="59" rx="4" fill="#ffe29b"/></g>')}
+ <rect x="-1950" y="225" width="3900" height="26" fill="#081e20"/>
+ <rect x="-1950" y="237" width="3900" height="3" fill="#d1ac67"/>
+ <g text-anchor="middle" fill="#ffe9b4"><text y="181" font-family="Georgia,serif" font-style="italic" font-weight="bold" font-size="150" letter-spacing="-6">Basil</text><text y="218" font-family="Georgia" letter-spacing="10" font-size="19">TRATTORIA</text></g>
+ ${pair(d=>'<path d="M'+d*194+' 144h'+d*215+'" stroke="#d4a960" stroke-width="2"/><path d="M'+d*195+' 125l5 14 12 5-12 4-5 15-5-15-12-4 12-5Z" fill="#ffdb8d"/>')}
+ <g id="canopy"><path d="M-1200 334H1200V388H-1200Z" fill="#0d1720" opacity=".44"/>${awning}</g>
+ <g id="near">${pair(d=>use('tree',d*242,833,.91)+use('bistro',d*570,876,1.18)+use('leaves',d*460,4,1.35)+use('leaves',d*803,24,1.6))}
+ <path d="M-990 120Q-490 120 0 8Q490 120 990 120" stroke="#121820" fill="none" stroke-width="3"/>${bulbs}</g></g>
+ <rect x="-1800" width="3600" height="960" fill="url(#shade)" pointer-events="none"/>
+ </svg>`
+ scene.innerHTML=`<style>
+ #arrival{height:325svh;background:#fffbf4}
+ #stage{height:100dvh;position:sticky;top:0;overflow:hidden;perspective:1200px;background:#102d28}
+ #stage svg{width:100%;height:100%;display:block}
+ #stage:after{content:"";position:absolute;inset:0;background:#fffbf4;opacity:var(--fade,0);pointer-events:none}
+ #book{width:min(42vw,29vh,280px);aspect-ratio:.705;position:absolute;left:50%;top:50%;transform-style:preserve-3d;box-shadow:0 24px 42px #240e0c66;border-radius:4px 15px 15px 4px;background:linear-gradient(90deg,#d2b582,#fff3d8 12%,#fffaee)}
+ #book>*{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;text-align:center}
+ #book .leaf{transform-origin:left;transform:rotateY(var(--turn,0deg));transform-style:preserve-3d}
+ #book .cover,#book .inside{position:absolute;inset:0;backface-visibility:hidden;display:grid;align-content:center;justify-items:center;border-radius:3px 12px 12px 3px}
+ #book .cover{background:linear-gradient(102deg,#0a211d,#285545 16%,#12382e 85%);color:#ffe0a2;outline:1px solid #b79255;outline-offset:-9px;border-left:5px solid #102c25;box-shadow:inset 0 0 0 13px #172f260f}
+ #book .inside{transform:rotateY(180deg);background:linear-gradient(90deg,#fff8e6 86%,#c9ad82);color:#973924}
+ #book b{font:bold italic clamp(31px,7vw,64px) Georgia;letter-spacing:-2px}
+ #book span{font:12px Georgia;letter-spacing:.32em;margin:9px 0}
+ #book em{font:italic clamp(18px,3vw,30px) Georgia;padding:15px}
+ #book .paper{font:italic clamp(15px,2.3vw,25px)/1.9 Georgia;color:#2c4735}
+ #hint{position:absolute;bottom:4.5%;left:50%;transform:translateX(-50%);color:#fff2cd;text-align:center;font:italic 20px Georgia;white-space:nowrap;text-shadow:0 2px 7px #110b09}
+ #hint:after{content:"";display:block;width:10px;height:10px;border:solid #ffdda0;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:8px auto;animation:invite 2s ease-in-out infinite}
+ @keyframes invite{50%{transform:translateY(5px) rotate(45deg)}}
+ @media(prefers-reduced-motion:reduce){#hint:after{animation:none}}
+ article[data-kind] i{float:right;margin-left:8px}article[data-kind] p small{color:#226645}article[data-kind] p{gap:5px;flex-wrap:wrap}
+ body{background:#fffbf4}header b{color:#1d4c38}section{background:linear-gradient(115deg,#163c31,#2c5943)}article[data-kind]{border:1px solid #eae1d4;box-shadow:0 5px 22px #60412508;transition:transform .2s}article[data-kind=Combos]{background:linear-gradient(140deg,#fff4df,#ffe5ba)}
+ article[data-kind] i{width:66px;height:66px}article[data-kind] h2{font-family:Georgia;line-height:1.22}article[data-kind] p{clear:both;padding-top:10px}article[data-kind] p small{background:#fff9;padding:5px;border-radius:8px}button.primary{background:#b34125;color:white}nav button{border-color:#e7ded0}nav{scrollbar-width:thin}@media(hover:hover){article[data-kind]:hover{transform:translateY(-3px)}}@media(max-width:560px){section button{white-space:normal;text-align:left}article[data-kind] i{width:54px;height:54px}}
+ </style><div id="stage">${deco}<div id="book"><div class="paper">✦<br>Pizza<br>Pasta<br>Dolci</div><div class="leaf"><div class="inside"><em>Buon appetito!</em></div><div class="cover">✦<b>Basil</b><span>MENU</span></div></div></div><div id="hint">Scroll to step inside</div></div>`
  document.body.prepend(scene)
- const art=scene.querySelector('svg')
- art.insertAdjacentHTML('afterbegin',`<defs><filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/></filter><radialGradient id="light"><stop stop-color="#fff9ac" stop-opacity=".72"/><stop offset="1" stop-color="#ff9c42" stop-opacity="0"/></radialGradient></defs>`)
- $('front').insertAdjacentHTML('beforeend',`<path stroke="#d8bf83" stroke-width="2" fill="none" d="M-200 91H1200M-200 206H1200"/><text y="198" x="500" text-anchor="middle" fill="#ffe6ac" font-size="12" letter-spacing="6">TRATTORIA</text>
- <g stroke="#edc77c" fill="none" stroke-width="2">${[360,640].map(x=>'<path d="M'+x+' 115v64m-23-32h46m-37-13 28 26m-28 0 28-26"/>').join('')}</g>
- <path d="M-250 329H1250" stroke="#803625" stroke-width="9" opacity=".18"/>
- ${[314,686].map(x=>'<circle cx="'+x+'" cy="390" r="82" fill="url(#light)"/><rect x="'+(x-15)+'" y="364" width="30" height="49" rx="12" fill="#ffedab" stroke="#744021" stroke-width="4"/><path fill="#29392c" d="M'+(x-25)+' 369l25-22 25 22Z"/>').join('')}
- <path d="M372 682h256l44 72H328Z" fill="#923f2b"/><path d="M390 689h220l30 54H360Z" fill="none" stroke="#ecb676" stroke-width="2"/>
- <text x="500" y="723" text-anchor="middle" fill="#ffe7ba" font-family="Georgia" font-style="italic" font-size="26">Benvenuti</text>`)
- art.insertAdjacentHTML('beforeend','<rect x="-500" width="2000" height="800" filter="url(#paper)" opacity=".09" pointer-events="none"/>')
- $('stage').insertAdjacentHTML('beforeend','<style>#stage{background:#fcdb9f}#hint{bottom:2%;font:600 12px system-ui;letter-spacing:2px;text-transform:uppercase;box-shadow:0 4px 24px #5222}#book div{border-radius:3px 12px 12px 3px;box-shadow:inset 9px 0 8px #051b1533}#book span{margin-top:14px;color:#ffecc2}#book:after{z-index:-1}body{background:#fffbf4}header b{color:#1d4c38}section{background:linear-gradient(115deg,#163c31,#2c5943)}article[data-kind]{border:1px solid #eae1d4;box-shadow:0 5px 22px #60412508;transition:transform .2s}article[data-kind=Combos]{background:linear-gradient(140deg,#fff4df,#ffe5ba)}article[data-kind] i{width:66px;height:66px}article[data-kind] h2{font-family:Georgia;line-height:1.22}article[data-kind] p{clear:both;padding-top:10px}article[data-kind] p small{background:#fff9;padding:5px;border-radius:8px}button.primary{background:#b34125;color:white}nav button{border-color:#e7ded0}nav{scrollbar-width:thin}@media(hover:hover){article[data-kind]:hover{transform:translateY(-3px)}}@media(max-width:560px){section button{white-space:normal;text-align:left}article[data-kind] i{width:54px;height:54px}}</style>')
  history.scrollRestoration='manual'
  scrollTo(0,0)
- const fit=()=>{const w=Math.max(1000,innerWidth/innerHeight*720);$('stage').querySelector('svg').setAttribute('viewBox',[(1000-w)/2,40,w,720].join(' '))}
- for(const id of ['front','room'])for(const rect of $(id).querySelectorAll('rect[width="1000"]')){rect.setAttribute('x','-500');rect.setAttribute('width','2000')}
- fit();addEventListener('resize',fit)
- const clamp=x=>Math.min(1,Math.max(0,x)),range=(p,a,b)=>clamp((p-a)/(b-a))
+ const stage=$('stage'),book=$('book'),svg=stage.querySelector('svg')
+ const ease=(x,a,b)=>{let t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
+ let busy=false
  function paint(){
- const p=clamp(scrollY/(scene.offsetHeight-innerHeight)),z=range(p,.06,.46),d=range(p,.06,.29),lift=range(p,.49,.76),fold=range(p,.74,.92)
- $('front').style.transform='translateY('+(-110*z)+'px) scale('+(1+6*z*z)+')'
- $('front').style.opacity=1-range(p,.33,.46)
- for(let i=0;i<2;i++)$('door'+i).style.transform='translateX('+((i?1:-1)*102*d)+'px)'
- $('room').style.transform='scale('+(1+.24*range(p,.36,.71))+')'
- const book=$('book')
- book.style.opacity=range(p,.4,.5)
- book.style.transform='translate('+(-50+50*fold)+'%,'+(-50+50*(1-lift))+'%) translateY('+(36*(1-lift))+'vh) rotateX('+(58*(1-lift))+'deg) scale('+(.39+.61*lift+12*range(p,.92,1))+')'
- book.firstChild.style.transform='rotateY('+(-180*fold)+'deg)'
- book.style.setProperty('--fold',(180*(1-fold))+'deg')
- book.style.setProperty('--ink',fold*(1-range(p,.9,.98)))
- $('hint').style.opacity=1-range(p,0,.1)
+ busy=false
+ const p=scrollY/Math.max(1,scene.offsetHeight-stage.offsetHeight)
+ const door=ease(p,.012,.28),zoom=ease(p,.06,.48),inside=ease(p,.22,.65),up=ease(p,.53,.76),open=ease(p,.745,.925),end=ease(p,.92,1)
+ const z=1+4.6*zoom*zoom
+ $('front').setAttribute('transform','translate(0 '+(480-105*zoom)+') scale('+z+') translate(0 -480)')
+ $('front').style.opacity=1-ease(p,.35,.46)
+ $('room').setAttribute('transform','translate(0 480) scale('+(.48+.53*inside)+') translate(0 -480)')
+ for(const d of [-1,1])$('wing'+(d+1)).setAttribute('transform','translate('+d*(78+78*door)+' 0) scale('+(1-.99*door)+' 1)')
+ $('near').setAttribute('transform','translate(0 480) scale('+(1+.35*zoom)+') translate(0 -480)')
+ book.style.opacity=ease(p,.31,.47)
+ book.style.transform='translate(-50%,-50%) translateY('+(34*(1-up))+'dvh) scale('+(.52+.48*up+3*end)+') translateX('+(50*open)+'%) rotateX('+(60*(1-up))+'deg) rotateZ('+(-7*(1-up))+'deg)'
+ book.style.setProperty('--turn',-180*open+'deg')
+ stage.style.setProperty('--fade',end)
+ $('hint').style.opacity=1-ease(p,.005,.09)
  }
- addEventListener('scroll',paint,{passive:true});addEventListener('resize',paint);paint()
+ function fit(){
+ const aspect=stage.clientWidth/stage.clientHeight
+ const w=Math.max(475,960*aspect),h=w/aspect
+ svg.setAttribute('viewBox',[-w/2,480-h/2,w,h].join(' '))
+ paint()
+ }
+ addEventListener('scroll',()=>{if(!busy){busy=true;requestAnimationFrame(paint)}},{passive:true})
+ addEventListener('resize',fit);fit()
 }
 const theme=document.createElement('style')
 theme.textContent='body{background:#fcfcfa;color:#172f26}header{padding-top:26px}main{padding-top:6px}section{display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#133f32;padding:14px 22px;border-radius:16px}section small{margin-right:auto;color:#e5efbc;letter-spacing:2px}section button{background:#ffffff12;color:white;border-color:#ffffff33;font-size:15px}article{border-radius:14px;padding:22px}article h2{font-weight:500;font-size:25px;letter-spacing:-.6px}nav{padding:24px 0}nav button{font-size:15px}nav button:last-child{margin-left:auto}#net{margin-left:auto;margin-right:16px;color:#477865}#role{background:#eff3eb;padding:7px 14px;border-radius:20px;font-size:14px}button{transition:background .15s}.outline{padding:8px 19px}article small{font-size:12px}article p{margin-top:20px}@media(max-width:640px){section{padding:14px}section button{font-size:14px;padding:7px 10px}section small{width:100%}#net{margin-right:0}article{padding:16px}nav{padding:14px 0}}'
