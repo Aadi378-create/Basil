@@ -190,14 +190,14 @@ function entrance(){
  $('leftDoor').style.transform='rotateY('+(89.9*door)+'deg)'
  $('rightDoor').style.transform='rotateY('+(-89.9*door)+'deg)'
  front.style.setProperty('--shadow',.53*door)
- room.style.transform='translate(-50%,-50%) scale('+(.94+.06*inside)+') translateY('+((1-inside)*2)+'%)'
+ room.style.transform='translate(-50%,-50%) scale('+(1+.02*inside)+')'
  room.style.opacity=ease(p,.025,.23)
  room.style.boxShadow='0 0 95px #0009'
  stage.style.setProperty('--dusk',1-.65*inside+.5*up)
  book.style.opacity=ease(p,.36,.47)
- book.style.transform='translate(-50%,-50%) translateY('+((height*(.294-.02*(1-inside)))*(1-up))+'px) scale('+(.7+.3*up+3*end)+') translateX('+(50*open)+'%) rotateX('+(61*(1-up))+'deg) rotateZ('+(-6*(1-up))+'deg)'
+ book.style.transform='translate(-50%,-50%) translateY('+((height*(.294-.02*(1-inside)))*(1-up))+'px) scale('+(.7+.3*up+.08*end)+') translateX('+(50*open)+'%) rotateX('+(61*(1-up))+'deg) rotateZ('+(-6*(1-up))+'deg)'
  book.style.setProperty('--turn',-180*open+'deg')
- stage.style.setProperty('--fade',end)
+ stage.style.setProperty('--fade',.08*end)
  $('hint').style.opacity=1-ease(p,.005,.09)
  }
  function fit(){
