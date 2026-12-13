@@ -14,13 +14,13 @@ function setting(k,v){
 const owner=setting('owner',key()), chef=setting('chef',key()), secret=setting('secret',key()),guest=setting('walkin',key())
 const tables=Array.from({length:20},(_,i)=>crypto.createHmac('sha256',secret).update(String(i+1)).digest('hex').slice(0,32))
 if(!all('SELECT id FROM dishes').length)for(const row of [
- ['Margherita','Pizza',299,1],['Pesto & burrata','Pizza',449,1],['Smoked chicken','Pizza',389,0],['Truffle fries','Sides',179,1],['Garlic knots','Sides',149,1],['Chilli wings','Sides',239,0],['Penne arrabbiata','Pasta',249,1],['Chicken alfredo','Pasta',329,0],['Peach iced tea','Drinks',119,1],['Fresh lime soda','Drinks',89,1],['Tiramisu','Dessert',199,0],['Chocolate mousse','Dessert',159,1]
-])run('INSERT INTO dishes(name,category,price,veg) VALUES(?,?,?,?)',...row)
+ [1,'Margherita','Pizza',299,1],[2,'Pesto & burrata','Pizza',449,1],[4,'Truffle fries','Sides',179,1],[5,'Garlic knots','Sides',149,1],[7,'Penne arrabbiata','Pasta',249,1],[9,'Peach iced tea','Drinks',119,1],[10,'Fresh lime soda','Drinks',89,1],[12,'Chocolate mousse','Dessert',159,1]
+])run('INSERT INTO dishes(id,name,category,price,veg) VALUES(?,?,?,?,?)',...row)
 const origins=['http://localhost:'+port,...Object.values(os.networkInterfaces()).flat().filter(x=>x.family==='IPv4'&&!x.internal).map(x=>'http://'+x.address+':'+port)]
 const wifi=Object.entries(os.networkInterfaces()).find(([n,list])=>/^wi-?fi$|wireless lan|^wlan/i.test(n)&&list.some(a=>a.family==='IPv4'))?.[1].find(a=>a.family==='IPv4')
 const lan=wifi?'http://'+wifi.address+':'+port:origins.find(x=>x.startsWith('http://192.168.')&&!x.endsWith('.1:'+port))
 if(!setting('bundles','')){
- db.exec("BEGIN; INSERT INTO dishes(name,category,price,veg) VALUES('Margherita + truffle fries + lime soda','Combos',499,1),('Chicken alfredo + garlic knots + peach tea','Combos',529,0),('Pesto & burrata + chocolate mousse','Combos',549,1); UPDATE settings SET v='1' WHERE k='bundles'; COMMIT;")
+ db.exec("BEGIN; INSERT OR IGNORE INTO dishes(id,name,category,price,veg) VALUES(13,'Margherita + truffle fries + lime soda','Combos',499,1),(15,'Pesto & burrata + chocolate mousse','Combos',549,1); UPDATE settings SET v='1' WHERE k='bundles'; COMMIT;")
 }
 const check=(ok,msg='Access denied')=>{if(!ok)throw new Error(msg)}
 function quote(items,menu){
@@ -40,7 +40,7 @@ function api(b){
  const admin=b.auth===owner, staff=admin||b.auth===chef,walk=b.auth===guest,t=walk?b.table:tables.indexOf(b.auth)+1
  check(staff||walk||t)
  if(walk&&b.action==='order')check([1,2,3,4].includes(t),'Choose table 1–4')
- const menu=all('SELECT * FROM dishes'), open=setting('open','1')==='1'
+ const menu=all('SELECT * FROM dishes WHERE veg=1'), open=setting('open','1')==='1'
  if(b.action==='order'){
  check(t&&/^[a-f0-9]{32}$/.test(b.token)&&typeof b.note==='string'&&b.note.length<=200)
  const old=all('SELECT id FROM orders WHERE token=? AND t=?',b.token,t)[0]
@@ -63,6 +63,7 @@ function api(b){
  if(b.action==='pause'){check(admin);run("UPDATE settings SET v=? WHERE k='open'",b.open?'1':'0');return {}}
  if(b.action==='dish'){
  check(admin&&typeof b.name==='string'&&b.name.trim()&&b.name.length<=60&&typeof b.category==='string'&&b.category.trim()&&b.category.length<=30&&Number.isInteger(b.price)&&b.price>0&&b.price<=99999,'Check dish details')
+ check(b.veg===true,'Check vegetarian ingredients before saving')
  const args=[b.name.trim(),b.category.trim(),b.price,+!!b.veg,+!!b.available]
  if(b.id)run('UPDATE dishes SET name=?,category=?,price=?,veg=?,available=? WHERE id=?',...args,b.id)
  else run('INSERT INTO dishes(name,category,price,veg,available) VALUES(?,?,?,?,?)',...args)
@@ -245,7 +246,7 @@ document.head.append(theme)
 const auth=location.hash.slice(1), $=id=>document.getElementById(id),money=x=>'₹'+x.toLocaleString('en-IN')
 onhashchange=()=>location.reload()
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-let data,cat='',veg=false,view='',sound,latest,stamp='',busy=false,timer
+let data,cat='',view='',sound,latest,stamp='',busy=false,timer
 const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
 let local=JSON.parse(localStorage.getItem(auth)||'null')||{cart:{},token:random(),note:''}
 function save(){localStorage.setItem(auth,JSON.stringify(local))}
@@ -297,15 +298,15 @@ function render(){
  }else{
  const cats=[...new Set(menu.map(d=>d.category))].sort((a,b)=>Number(b==='Combos')-Number(a==='Combos'))
  if(!cats.includes(cat))cat=''
- const picks=menu.filter(x=>x.available&&x.category!=='Combos'&&(!veg||x.veg))
+ const picks=menu.filter(x=>x.available&&x.category!=='Combos')
  const specials=[...new Set([picks[new Date().getDate()%picks.length],picks[(new Date().getDate()+4)%picks.length]])].filter(Boolean)
- html=(specials.length?'<section><small>TODAY’S SPECIALS</small>'+specials.map(x=>btn(esc(x.name)+' · '+money(x.price)+' ＋','plus',x.id)).join('')+'</section>':'')+(!open?'<aside>Ordering is paused</aside>':'')+'<nav>'+['',...cats].map((c,i)=>btn(esc(c||'All dishes'),'cat',i,c===cat?'active':'')).join('')+btn('Veg only','veg','',veg?'active':'')+'</nav><div class="grid">'
+ html=(specials.length?'<section><small>TODAY’S SPECIALS</small>'+specials.map(x=>btn(esc(x.name)+' · '+money(x.price)+' ＋','plus',x.id)).join('')+'</section>':'')+(!open?'<aside>Ordering is paused</aside>':'')+'<nav>'+['',...cats].map((c,i)=>btn(esc(c||'All dishes'),'cat',i,c===cat?'active':'')).join('')+'</nav><div class="grid">'
  let count=0,total=0
  for(const d of menu){
  const q=local.cart[d.id]||0
  count+=q;total+=q*d.price
- if(cat&&cat!==d.category||veg&&!d.veg)continue
- html+='<article><small class="'+(d.veg?'green':'red')+'">● '+(d.veg?'VEG':'NON-VEG')+' · '+esc(d.category)+'</small><h2>'+esc(d.name)+'</h2><p><strong>'+money(d.price)+'</strong><span>'+(!d.available&&!q?'Sold out':q?btn('−','minus',d.id)+' '+q+' '+btn('+','plus',d.id):btn('Add +','plus',d.id,'outline'))+'</span></p></article>'
+ if(cat&&cat!==d.category)continue
+ html+='<article><small class="green">● VEG · '+esc(d.category)+'</small><h2>'+esc(d.name)+'</h2><p><strong>'+money(d.price)+'</strong><span>'+(!d.available&&!q?'Sold out':q?btn('−','minus',d.id)+' '+q+' '+btn('+','plus',d.id):btn('Add +','plus',d.id,'outline'))+'</span></p></article>'
  }
  html+='</div>'
  if(count)$('bar').innerHTML=btn('Review basket ('+count+') &nbsp; · &nbsp; '+money(total),'basket','','primary')
@@ -325,7 +326,7 @@ function render(){
  $('main').innerHTML=html
  if(t&&!orders.length){
  const grid=$('main').querySelector('.grid')
- const list=menu.filter(d=>(!cat||cat===d.category)&&(!veg||d.veg))
+ const list=menu.filter(d=>(!cat||cat===d.category))
  const plate='<circle cx="40" cy="40" r="37" fill="#fffdf1" stroke="#dfc99e" stroke-width="2"/><circle cx="40" cy="40" r="31" fill="none" stroke="#50715c"/>'
  const pie='<circle cx="40" cy="40" r="27" fill="#e8a259"/><circle cx="40" cy="40" r="23" fill="#c34c28"/>'+[0,72,144,216,288].map(r=>'<g transform="rotate('+r+' 40 40)"><circle cx="40" cy="26" r="7" fill="#fff1bd"/><ellipse cx="48" cy="31" rx="3" ry="6" fill="#36683c"/></g>').join('')
  const glass='<path d="M23 20h34l-5 47H28Z" fill="#ef9a36" stroke="#a95730" stroke-width="2"/><path d="M40 52L53 8h14" fill="none" stroke="#26513d" stroke-width="4"/><circle cx="27" cy="21" r="12" fill="#fff59e" stroke="#659448" stroke-width="4"/>'
@@ -334,9 +335,9 @@ function render(){
  const item=list[i]
  el.dataset.kind=item.category
  el.querySelector('small').insertAdjacentHTML('beforebegin','<i aria-hidden="true"><svg viewBox="0 0 80 80">'+plate+(Object.hasOwn(icons,item.category)?icons[item.category]:pie)+'</svg></i>')
- if(item.category==='Combos'&&item.id>=13&&item.id<=15){
- const parts=[[1,4,10],[8,5,9],[2,12]][item.id-13]
- const amount=parts.reduce((s,id)=>s+menu.find(d=>d.id===id).price,0)-item.price
+ if(item.category==='Combos'&&[13,15].includes(item.id)){
+ const parts=item.id===13?[1,4,10]:[2,12]
+ const amount=parts.reduce((s,id)=>s+menu.find(d=>d.id===id)?.price,0)-item.price
  if(amount>0)el.querySelector('strong').insertAdjacentHTML('afterend','<small>Save '+money(amount)+'</small>')
  }
  })
@@ -353,7 +354,7 @@ document.addEventListener('click',async e=>{
  const a=b.dataset.act,n=+b.dataset.n,{menu,orders}=data,d=menu.find(x=>x.id===n)
  if(a==='close')return $('modal').close()
  if(a==='cat')cat=['',...[...new Set(menu.map(x=>x.category))].sort((a,b)=>Number(b==='Combos')-Number(a==='Combos'))][n]
- if(a==='veg')veg=!veg
+
  if(a==='plus'||a==='minus'){
  if(a==='plus'&&!d.available)return toast('Sold out')
  local.cart[n]=Math.min(20,Math.max(0,(local.cart[n]||0)+(a==='plus'?1:-1)));save()
@@ -376,7 +377,7 @@ document.addEventListener('click',async e=>{
  if(a==='sound'){if(sound){sound.close();sound=null}else{sound=new AudioContext();sound.resume();ping()}}
  if(['tickets','history','menu'].includes(a))view=a==='tickets'?'':a
  if(a==='edit'){
- show('<h2>Dish details</h2>'+['name','category','price'].map(k=>'<label>'+k+'<input id="'+k+'" value="'+esc(d?.[k]??'')+'"></label>').join('')+'<label><input type="checkbox" id="v" '+(d?.veg?'checked':'')+'> Vegetarian</label><label><input type="checkbox" id="av" '+(!d||d.available?'checked':'')+'> Available</label>'+btn('Save dish','save',n,'primary'));return
+ show('<h2>Dish details</h2>'+['name','category','price'].map(k=>'<label>'+k+'<input id="'+k+'" value="'+esc(d?.[k]??'')+'"></label>').join('')+'<label><input type="checkbox" id="v" '+(d?.veg?'checked':'')+'> Confirm vegetarian ingredients</label><label><input type="checkbox" id="av" '+(!d||d.available?'checked':'')+'> Available</label>'+btn('Save dish','save',n,'primary'));return
  }
  if(a==='save')return mutate('dish',{id:n,name:$('name').value,category:$('category').value,price:Number($('price').value),veg:$('v').checked,available:$('av').checked})
  if(a==='codes'&&(location.port==='8791'||location.protocol==='https:'))return window.open('/cards','_blank')
