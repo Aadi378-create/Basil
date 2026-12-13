@@ -126,7 +126,7 @@ function entrance(){
  const x=~~(rand()*400-200),y=~~(rand()*88+65*Math.abs(x)/200)
  return '<g transform="translate('+x+' '+y+') rotate('+~~(rand()*130-65)+')"><ellipse rx="11" ry="28" fill="'+['#1f4938','#31503c','#53693d','#172e29'][i%4]+'"/>'+ (i%3?'':'<path d="M0 0Q-34-6-8-21Q4-40 13-12Q36 6 0 0" fill="'+['#d34153','#ff8477','#a22345'][i%3||i%5%3]+'"/><circle r="3" fill="#ffd798"/>')+'</g>'
  })
- const bulbs=many(17,i=>{const x=i*115-920,y=12+108*(1-Math.cos(x/310))/2;return use('bulb',x,y,.75)})
+ const bulbs=many(17,i=>{const x=i*115-920,y=10+110*(1-Math.abs(x)/990/2)*Math.abs(x)/495;return use('bulb',x,y,.75)})
  const awning=many(25,i=>{const x=(i-12)*62;return '<path d="M'+x+' 247h62l'+((x+62)*.09)+' 95v14q-34 41-67.58 0v-14Z" fill="'+(i%2?'url(#wine)':'url(#linen)')+'"/>'})
  const deco=`<svg viewBox="-900 0 1800 960" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Basil, an Italian trattoria at dusk">
  <defs>
@@ -156,18 +156,20 @@ function entrance(){
  <g id="bistro">${pair(d=>use('chair',d*108,0))}<path d="M0-108V0M-56 0H56" stroke="#191f22" stroke-width="13"/><ellipse cy="-110" rx="119" ry="18" fill="#ffe2a8"/><path d="M-119-110Q0-80 119-110L137-37Q0-4-137-37Z" fill="url(#linen)"/>${use('candle',0,-111)}</g>
  </defs>
  <g id="room">
+ <rect x="-1900" y="-500" width="3800" height="2200" fill="#2c1b24"/>
  <rect x="-1900" width="3800" height="1000" fill="url(#wood)"/>
  <rect x="-950" y="90" width="1900" height="390" fill="url(#sky)"/>
  <circle cx="78" cy="363" r="69" fill="#ffe5a0"/><rect x="-950" y="446" width="1900" height="350" fill="url(#bay)"/>
  <path d="M-900 471V216L-481 310L-303 267L-156 376L-59 408L-18 450Z M900 482V263L445 249L227 362L119 414L63 451Z" fill="#64415a"/>
- ${many(102,i=>{const x=~~(rand()*550+130)*(i%2?1:-1),y=~~(470-rand()*Math.min(125,(Math.abs(x)-110)*.52));return '<rect x="'+x+'" y="'+y+'" width="29" height="42" fill="'+['#955052','#783848','#c46f57','#4d3850'][i%4]+'"/><path stroke="#ffcd72" stroke-width="5" d="M'+(x+7)+' '+(y+7)+'v8m10-8v8"/>'})}
+ ${many(102,i=>{const x=~~(rand()*550+130)*(i%2?1:-1),y=~~(470-rand()*Math.min(125,(Math.abs(x)-110)*.52));return '<rect x="'+x+'" y="'+y+'" width="29" height="'+(486-y)+'" fill="'+['#955052','#783848','#c46f57','#4d3850'][i%4]+'"/><path stroke="#ffcd72" stroke-width="5" d="M'+(x+7)+' '+(y+7)+'v8m10-8v8"/>'})}
  ${many(65,i=>'<ellipse cx="'+~~(80+rand()*135-67)+'" cy="'+(451+i*2)+'" rx="'+~~(rand()*32)+'" ry="1" fill="#ffb878" opacity=".52"/>')}
  <path fill="url(#wood)" fill-rule="evenodd" d="M-1800 0H1800V1000H-1800Z ${[-1,0,1].map(i=>'M'+(i*466-205)+' 600V329a205 205 0 0 1 410 0V600Z').join(' ')}"/>
  ${[-1,0,1].map(i=>'<path d="M'+(i*466-210)+' 600V329a210 210 0 0 1 420 0V600" fill="none" stroke="#edac6a" stroke-width="7"/>').join('')}
  ${pair(d=>use('pendant',d*233,303)+use('bistro',d*463,749,1.1)+use('tree',d*295,735,.83))}
  <ellipse cy="919" rx="655" ry="333" fill="url(#linen)"/><ellipse cy="850" rx="260" ry="126" fill="#fff3cc" stroke="#985634" stroke-width="4"/>
- ${pair(d=>use('candle',d*190,667,1.3)+'<path d="M'+d*275+' 745v185" stroke="#9a6e4d" stroke-width="14" stroke-linecap="round"/>')}
+ ${pair(d=>use('candle',d*190,667,1.3) )}
  </g>
+ <g fill="#faf0cd" stroke="#966945" stroke-width="4" stroke-linejoin="round"><path d="M-303 737v55q0 10 14 13l-4 108q10 10 18 0l-4-108q14-3 14-13v-55l-9 43v-43l-10 43-9-43v43Z"/><path d="M294 738q-28 13-25 92h11l-2 83q10 9 18 0Z"/></g>
  <g id="front">
  <path fill="url(#pine)" fill-rule="evenodd" d="M-1900-500H1900V1300H-1900Z M-155 360H155V797H-155Z"/>
  <rect x="-1900" y="797" width="3800" height="700" fill="url(#floor)"/><rect x="-1900" y="797" width="3800" height="350" fill="url(#pavers)"/>
@@ -179,8 +181,8 @@ function entrance(){
  <g text-anchor="middle" fill="#ffe9b4"><text y="181" font-family="Georgia,serif" font-style="italic" font-weight="bold" font-size="150" letter-spacing="-6">Basil</text><text y="218" font-family="Georgia" letter-spacing="10" font-size="19">TRATTORIA</text></g>
  ${pair(d=>'<path d="M'+d*194+' 144h'+d*215+'" stroke="#d4a960" stroke-width="2"/><path d="M'+d*195+' 125l5 14 12 5-12 4-5 15-5-15-12-4 12-5Z" fill="#ffdb8d"/>')}
  <g id="canopy"><path d="M-1200 334H1200V388H-1200Z" fill="#0d1720" opacity=".44"/>${awning}</g>
- <g id="near">${pair(d=>use('tree',d*242,833,.91)+use('bistro',d*570,876,1.18)+use('leaves',d*460,4,1.35)+use('leaves',d*803,24,1.6))}
- <path d="M-990 120Q-490 120 0 8Q490 120 990 120" stroke="#121820" fill="none" stroke-width="3"/>${bulbs}</g></g>
+ <g id="near">${pair(d=>use('tree',d*242,833,.91)+use('bistro',d*570,876,1.18)+use('leaves',d*513,-6,1.32)+use('leaves',d*803,24,1.6))}
+ <path d="M-990 120Q-495 120 0 10Q495 120 990 120" stroke="#121820" fill="none" stroke-width="3"/>${bulbs}</g></g>
  <rect x="-1800" width="3600" height="960" fill="url(#shade)" pointer-events="none"/>
  </svg>`
  scene.innerHTML=`<style>
