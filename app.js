@@ -123,7 +123,8 @@ let data,
   managing,
   lastSeatAlert = '',
   printBody = '',
-  activeShare
+  activeShare,
+  waitDisconnected = false
 const guest = () => data?.role === 'guest',
   admin = () => data?.role === 'owner',
   dish = (id) => data.menu.find((x) => x.id === id)
@@ -193,6 +194,8 @@ async function sync() {
   const n = ++seq,
     d = await call('read')
   if (n !== seq) return
+  const wasDisconnected = waitDisconnected
+  waitDisconnected = false
   const prev = data?.orders[0]?.id
   data = d
   session = d.session
@@ -259,6 +262,7 @@ async function sync() {
       }
     }
   }
+  if (wasDisconnected && modal === 'track') refreshWaitConnection()
   if (guest() && local.waiting && !$('arrival') && !busy) await checkSeat(false)
 }
 async function refresh() {
@@ -275,6 +279,9 @@ async function refresh() {
       $('tools').innerHTML = ''
       data = null
       lastState = ''
+    } else if (modal === 'track' && guest()) {
+      waitDisconnected = true
+      refreshWaitConnection()
     } else toast('Reconnecting… ' + e.message)
   } finally {
     polling = false
@@ -384,7 +391,8 @@ function menu() {
     '</div><p class="muted">Please ask the kitchen about allergies before ordering.</p>'
   const basketItems = items()
   $('dock').innerHTML =
-    (seated && data.orders.length ? btn(states[data.orders[0].state] + ' · Orders', 'track') : '') +
+    (seated && data.orders.length
+      ? btn(data.orders.some((o) => o.state < 3) ? 'While you wait' : 'Your orders', 'track') : '') +
     (seated && session.mode
       ? btn('Bill · ' + money(session.total / 100), 'bill', '', 'hot')
       : basketItems.length
@@ -667,8 +675,20 @@ const orderLines = (o) =>
     )
     .join('') + (o.note ? msg(esc(o.note)) : '')
 function tracking() {
+  const waiting = guest() && data.orders.some((o) => o.state < 3)
+  const wifi = data.guestWifi
+  const resources = waiting ? '<section class="wait-resources" aria-label="While you wait">' +
+    (wifi
+      ? '<div><h3>Guest Wi-Fi</h3><p><b>' + esc(wifi.ssid) + '</b><br><small>' +
+        ({ ask_staff: 'Ask staff how to connect.', open: 'Select this network in Wi-Fi settings.', portal: 'Select this network, then follow its sign-in page.' }[wifi.access] || 'Ask staff how to connect.') +
+        '</small></p></div>'
+      : '<div><h3>Guest Wi-Fi</h3><p><small>Ask staff whether guest Wi-Fi is available.</small></p></div>') +
+    ((!prefix || prefix === '/r/basil')
+      ? '<a class="btn" href="/loyalty" target="_blank" rel="noopener noreferrer">Basil Club</a>'
+      : '') + '</section>' : ''
   show(
-    'Your orders',
+    waiting ? 'While you wait' : 'Your orders',
+    '<p id="wait-connection" class="muted" role="status" hidden></p>' +
     data.orders
       .map((o) =>
         panel(
@@ -687,7 +707,7 @@ function tracking() {
                     (t, i) =>
                       '<span class="' +
                       (i === o.state ? 'now' : i < o.state ? 'done' : '') +
-                      '">' +
+                      '"' + (i === o.state ? ' aria-current="step"' : '') + '>' +
                       t +
                       '</span>',
                   )
@@ -701,13 +721,33 @@ function tracking() {
             row('Total', money(o.total)),
         ),
       )
-      .join('') +
+      .join('') + resources +
       actions(
         (!session?.mode ? btn('Order another round', 'close') : '') +
           (session ? primary('Bill & split', 'bill') : ''),
       ),
     'track',
   )
+  refreshWaitConnection()
+}
+function refreshWaitConnection() {
+  const hint = $('wait-connection')
+  if (!hint) return
+  hint.hidden = !waitDisconnected
+  hint.textContent = waitDisconnected ? 'Reconnecting. The statuses below are from the last successful check.' : ''
+}
+function guestWifiSettings() {
+  const wifi = data.guestWifi
+  show('Guest Wi-Fi',
+    msg('These details are public to diners at this venue. Enter only your dedicated guest network. Never enter a private Wi-Fi password.') +
+      input('Public guest network name', 'guestWifiSsid', wifi?.ssid || '', 'text', 'maxlength="32"') +
+      select('How guests connect', 'guestWifiAccess', [
+        ['ask_staff', 'Ask staff how to connect'],
+        ['open', 'Select the network in Wi-Fi settings'],
+        ['portal', 'Open the network’s sign-in page'],
+      ], wifi?.access || 'ask_staff') +
+      '<p class="muted">Leave the network name blank to remove it from the diner screen.</p>' +
+      actions(primary('Save public Wi-Fi details', 'saveGuestWifi')), 'guest-wifi')
 }
 function billOptions(s) {
   return (
@@ -1160,6 +1200,7 @@ function settings() {
           : '') +
         actions(
           primary('Brand & payments', 'brand') +
+            btn('Guest Wi-Fi', 'guestWifiSettings') +
             '<a class="btn" target="_blank" rel="noopener" href="' +
             prefix +
             '/cards">Print table QRs</a>',
@@ -1641,6 +1682,14 @@ async function act(a, n) {
         min: num('min'),
         name: val('ingredient'),
       })
+    case 'guestWifiSettings':
+      if (admin()) return guestWifiSettings()
+      return
+    case 'saveGuestWifi':
+      if (admin()) return mutate('guestWifi', {
+        ssid: val('guestWifiSsid'), access: val('guestWifiAccess'),
+      })
+      return
     case 'brand':
       return brand()
     case 'saveBrand':
@@ -1758,3 +1807,4 @@ setInterval(() => {
   }
 }, 4000)
 refresh()
+
