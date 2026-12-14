@@ -189,6 +189,9 @@ export function create(exec, all, run) {
       specials: [],
       tables: 4,
     })
+    const wifi = get('guestWifi', null)
+    const guestWifi = wifi && valid(wifi.ssid, 32) && ['ask_staff', 'open', 'portal'].includes(wifi.access)
+      ? { ssid: wifi.ssid, access: wifi.access } : null
     const renewalsEnabled = !!(profile.upi && profile.payee && get('billingDestination', false))
     function issue(p, immediate = false) {
       if (p && !p.invoice && p.rate && !p.paused && renewalsEnabled &&
@@ -394,10 +397,14 @@ export function create(exec, all, run) {
         open,
         menu: admin ? menu : menu.map(({ recipe, cost, listed, ...d }) => d),
         profile: admin ? profile : brand,
+        ...(guestWifi ? { guestWifi } : {}),
         specials,
         orders,
         session,
-        ...(staff ? { visits: active().map((v) => publicVisit(v, tickets(v.id), -1)), clean } : {}),
+        ...(admin ? { visits: active().map((v) => publicVisit(v, tickets(v.id), -1)), clean } : {}),
+        ...(role === 'chef' ? { visits: active().map((v) => ({
+          id: v.id, t: v.t, requests: v.requests, diners: v.people.length, billed: !!v.mode,
+        })), clean } : {}),
         ...(admin
           ? {
               stock,
@@ -708,6 +715,14 @@ export function create(exec, all, run) {
       put('open', +!!b.open)
       return {}
     }
+    if (a === 'guestWifi') {
+      const ssid = typeof b.ssid === 'string' ? b.ssid.trim() : null
+      check(ssid !== null && new TextEncoder().encode(ssid).length <= 32 &&
+        !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(ssid), 'Check guest network name')
+      check(b.access === 'ask_staff' || b.access === 'open' || b.access === 'portal', 'Choose a guest access method')
+      put('guestWifi', ssid ? { ssid, access: b.access } : null)
+      return {}
+    }
     if (a === 'profile') {
       check(
         typeof b.accent === 'string' &&
@@ -857,3 +872,4 @@ export function create(exec, all, run) {
     throw Error('Access denied')
   }
 }
+
