@@ -124,7 +124,10 @@ export function create(exec, all, run) {
  CREATE INDEX IF NOT EXISTS by_visit ON seat_requests(sid);
  CREATE TABLE IF NOT EXISTS codes(ref TEXT PRIMARY KEY,sid TEXT);
  CREATE TABLE IF NOT EXISTS club_stamps(visit_hash TEXT PRIMARY KEY,card_hash TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0));
- CREATE INDEX IF NOT EXISTS club_stamps_card ON club_stamps(card_hash);`)
+ CREATE INDEX IF NOT EXISTS club_stamps_card ON club_stamps(card_hash);
+ CREATE TABLE IF NOT EXISTS club_rewards(code_hash TEXT PRIMARY KEY,card_hash TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS club_rewards_card ON club_rewards(card_hash,used);
+ CREATE INDEX IF NOT EXISTS club_rewards_expiry ON club_rewards(used,expires);`)
   const get = (k, d) => {
     const r = one('SELECT v FROM settings WHERE k=?', k)
     return r ? JSON.parse(r.v) : d
@@ -196,7 +199,30 @@ export function create(exec, all, run) {
       ? { ssid: wifi.ssid, access: wifi.access } : null
     const clubItems = slug === 'basil' ? get('clubEligibleItems', []) : []
     const digestOk = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
-    const clubCount = (hash) => one('SELECT COALESCE(SUM(amount),0) n FROM club_stamps WHERE card_hash=?', hash).n
+    const rewardStamps = 7
+    const clubCount = (hash) => one('SELECT COALESCE(SUM(amount),0) n FROM club_stamps WHERE card_hash=?', hash).n -
+      rewardStamps * one('SELECT count(*) n FROM club_rewards WHERE card_hash=? AND used=1', hash).n
+    if (a === 'clubRewardCode') {
+      check(slug === 'basil' && role === 'guest' && digestOk(ctx.cardHash) && digestOk(ctx.rewardHash) &&
+        typeof ctx.rewardCode === 'string' && /^[a-f0-9]{12}$/.test(ctx.rewardCode))
+      check(clubCount(ctx.cardHash) >= rewardStamps, 'Please collect 7 stamps for a free drink')
+      run('DELETE FROM club_rewards WHERE used=0 AND (expires<=? OR card_hash=?)', now, ctx.cardHash)
+      const expires = now + 5 * 60000
+      run('INSERT INTO club_rewards(code_hash,card_hash,expires) VALUES(?,?,?)', ctx.rewardHash, ctx.cardHash, expires)
+      return { code: ctx.rewardCode, expires }
+    }
+    if (a === 'clubCheckReward' || a === 'clubRedeemReward') {
+      check(platform && digestOk(ctx.rewardHash))
+      const reward = one('SELECT card_hash,expires,used FROM club_rewards WHERE code_hash=?', ctx.rewardHash)
+      check(reward, 'Check reward code')
+      check(!reward.used, 'Already redeemed')
+      check(reward.expires > now, 'Check expiry: ask the diner for a new reward code')
+      const balance = clubCount(reward.card_hash)
+      check(balance >= rewardStamps, 'Please collect 7 stamps for a free drink')
+      if (a === 'clubCheckReward') return { ready: true, expires: reward.expires, stamps: rewardStamps }
+      run('UPDATE club_rewards SET used=1 WHERE code_hash=? AND used=0', ctx.rewardHash)
+      return { redeemed: true, stampsSpent: rewardStamps }
+    }
     if (a === 'clubRead') {
       check(slug === 'basil' && role === 'guest' && digestOk(ctx.cardHash))
       return { stamps: clubCount(ctx.cardHash) }
