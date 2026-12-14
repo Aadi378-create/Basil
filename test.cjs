@@ -327,10 +327,44 @@ async function test() {
     assert.equal((await call(early.links.owner, 'myRenewals', {}, '/r/other-room/')).invoice.id, next.invoice.id)
     await assert.rejects(call(early.links.owner, 'renewalQr', { invoice }, '/r/other-room/'))
   } finally { Date.now = time }
+  await assert.rejects(g('clubRewardCode', { card: stampKey }), /7 stamps/)
+  assert.match(await (await fetchLocal('/loyalty')).text(), /7 stamps = one free drink/)
+  await owner('clubSettings', { items: [9] })
+  const R = { member: token(), name: 'Reward test', table: 2 }
+  const opened = await g('start', {}, R)
+  assert.ok(opened.sid)
+  R.sid = opened.sid
+  await serve(await round(R, { ...tea, q: 7 }))
+  await g('bill', { mode: 'single', parts: 1 }, R)
+  await owner('settle', { sid: R.sid, i: 0, ref: '', amount: 83300 })
+  await owner('close', { sid: R.sid })
+  assert.deepEqual(await g('clubClaim', { card: stampKey }, R), { stamps: 9, added: 7 })
+  const expired = await g('clubRewardCode', { card: stampKey })
+  const rewardClock = Date.now
+  try {
+    Date.now = () => expired.expires
+    await assert.rejects(owner('clubRedeemReward', { code: expired.code }), /expiry/)
+  } finally { Date.now = rewardClock }
+  const rotated = await g('clubRewardCode', { card: stampKey })
+  const code = (await g('clubRewardCode', { card: stampKey })).code
+  await assert.rejects(owner('clubRedeemReward', { code: rotated.code }), /Check reward code/)
+  await assert.rejects(g('clubRedeemReward', { code }))
+  await assert.rejects(chef('clubRedeemReward', { code }))
+  await assert.rejects(tenant('clubRedeemReward', { code }))
+  await assert.rejects(g('clubCheckReward', { code }))
+  await assert.rejects(owner('clubRedeemReward', { code: 'a'.repeat(64) }))
+  assert.equal((await owner('clubCheckReward', { code })).stamps,7)
+  assert.deepEqual(await g('clubRead', { card: stampKey }), { stamps: 9 })
+  const attempts = await Promise.allSettled([owner('clubRedeemReward', { code }), owner('clubRedeemReward', { code })])
+  assert.deepEqual(attempts.map(x=>x.status).sort(),['fulfilled','rejected'])
+  assert.deepEqual(attempts.find(x=>x.status==='fulfilled').value,{redeemed:true,stampsSpent:7})
+  await assert.rejects(owner('clubRedeemReward', { code }), /Already redeemed/)
+  assert.deepEqual(await g('clubRead', { card: stampKey }), { stamps: 2 })
+  await assert.rejects(g('clubRewardCode', { card: stampKey }), /7 stamps/)
   await owner('rotateKeys', { slug })
   await assert.rejects(call(v.links.owner, 'read', {}, path))
   console.log(
-    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, venue-scoped guest Wi-Fi, verified and idempotent Basil stamps, tenants, plans, renewal checks, key rotation',
+    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, venue-scoped guest Wi-Fi, verified and idempotent Basil stamps/rewards, tenants, plans, renewal checks, key rotation',
   )
 }
 test().catch((e) => {
