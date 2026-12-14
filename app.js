@@ -1244,7 +1244,7 @@ function settings() {
         actions(
           primary('Brand & payments', 'brand') +
             btn('Guest Wi-Fi', 'guestWifiSettings') +
-            (data.platform ? btn('Basil Club stamps', 'clubSettings') : '') +
+            (data.platform ? btn('Basil Club stamps', 'clubSettings') + btn('Redeem free drink', 'clubReward') : '') +
             '<a class="btn" target="_blank" rel="noopener" href="' +
             prefix +
             '/cards">Print table QRs</a>',
@@ -1625,6 +1625,25 @@ async function act(a, n) {
         actions('<a class="btn primary" href="/loyalty">Open my stamp card</a>' + btn('Back to receipt', 'receipt')), 'receipt')
       return
     }
+    case 'clubReward':
+      if (!data.platform) return
+      return show('Redeem a free drink',
+        '<p>Ask the diner for their 5-minute Basil Club code, never their recovery code.</p>' +
+        input('12-character reward code', 'clubRewardCode', '', 'text', 'maxlength="14" autocomplete="off" spellcheck="false" autocapitalize="none"') +
+        actions(primary('Check code', 'clubCheckReward')))
+    case 'clubCheckReward': {
+      if (!data.platform) return
+      const code = val('clubRewardCode').toLowerCase().replace(/[ -]/g,'')
+      if (!/^[a-f0-9]{12}$/.test(code)) throw Error('Check the 12-character reward code.')
+      await call('clubCheckReward', { code })
+      return confirmAction('Handing over the free drink?',
+        'Confirm only when you’re handing over one eligible drink. It uses 7 stamps and does not change the bill.',
+        'clubRedeemReward', code)
+    }
+    case 'clubRedeemReward':
+      if (!data.platform) return
+      await call('clubRedeemReward', { code: n })
+      return show('Free drink redeemed', '<p>7 stamps used. The bill is unchanged.</p>' + actions(btn('Done', 'close')))
     case 'clubSettings':
       if (!data.platform) return
       return show('Basil Club stamps',
