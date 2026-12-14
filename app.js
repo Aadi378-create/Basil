@@ -12,6 +12,17 @@ const money = (x) => '₹' + Number(x).toLocaleString('en-IN', { maximumFraction
 const auth = location.hash.slice(1) || 'basil-public-guest-00000000000000000'
 const prefix = location.pathname.match(/^\/r\/[a-z0-9-]+/)?.[0] || '',
   endpoint = prefix + '/'
+const clubSlipKey = 'basil:club-slips:v1'
+function saveClubSlip(visit, member, claimed = false) {
+  if ((prefix && prefix !== '/r/basil') || !visit?.clubEarned ||
+    !/^[a-f0-9]{48}$/.test(visit.id) || !/^[a-f0-9]{32}$/.test(member || '')) return
+  try {
+    const store = JSON.parse(localStorage.getItem(clubSlipKey) || '{}')
+    if (claimed) store[visit.id] = true
+    else if (!store[visit.id]) store[visit.id] = member
+    localStorage.setItem(clubSlipKey, JSON.stringify(store))
+  } catch {}
+}
 const random = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
 const storeKey = 'basil:visit:' + prefix,
@@ -199,6 +210,7 @@ async function sync() {
   const prev = data?.orders[0]?.id
   data = d
   session = d.session
+  if (d.role === 'guest' && session?.closed && local.sid === session.id) saveClubSlip(session, local.member)
   if (first) {
     first = false
     if (guest()) {
@@ -837,7 +849,12 @@ function receipt() {
     '<p>Thank you for dining with us.</p>'
   show(
     'Receipt',
-    panel(printBody) + actions(primary('Print / Save PDF', 'print') + btn('Download', 'download')),
+    panel(printBody) + actions(primary('Print / Save PDF', 'print') + btn('Download', 'download')) +
+      (guest() && s.clubEarned && (!prefix || prefix === '/r/basil')
+        ? panel('<h3>Basil Club</h3><p>This paid visit qualifies for ' + Number(s.clubEarned) +
+          (s.clubEarned === 1 ? ' stamp.' : ' stamps.') + '</p>' +
+          actions(primary('Claim visit stamps', 'claimClubStamp') + '<a class="btn" href="/loyalty">Open my stamp card</a>'))
+        : ''),
     'receipt',
   )
 }
@@ -1227,6 +1244,7 @@ function settings() {
         actions(
           primary('Brand & payments', 'brand') +
             btn('Guest Wi-Fi', 'guestWifiSettings') +
+            (data.platform ? btn('Basil Club stamps', 'clubSettings') : '') +
             '<a class="btn" target="_blank" rel="noopener" href="' +
             prefix +
             '/cards">Print table QRs</a>',
@@ -1586,6 +1604,37 @@ async function act(a, n) {
       )
     case 'receipt':
       return receipt()
+    case 'claimClubStamp': {
+      if (!guest() || !session?.clubEarned || (prefix && prefix !== '/r/basil')) return
+      const storageKey = 'basil:club-card:v1'
+      let card
+      try {
+        card = localStorage.getItem(storageKey)
+        if (!/^[a-f0-9]{64}$/.test(card || '')) card = random() + random()
+        localStorage.setItem(storageKey, card)
+        if (localStorage.getItem(storageKey) !== card) throw Error()
+      } catch {
+        toast('Allow browser storage before claiming your stamp. This keeps the card on this device.')
+        return
+      }
+      const result = await call('clubClaim', { card })
+      saveClubSlip(session, local.member, true)
+      show('Basil Club stamp', '<p>' +
+        (result.added ? Number(result.added) + (result.added === 1 ? ' stamp added.' : ' stamps added.') : 'This visit is already on your card.') +
+        '</p><p><b>' + Number(result.stamps) + '</b> total stamps.</p>' +
+        actions('<a class="btn primary" href="/loyalty">Open my stamp card</a>' + btn('Back to receipt', 'receipt')), 'receipt')
+      return
+    }
+    case 'clubSettings':
+      if (!data.platform) return
+      return show('Basil Club stamps',
+        msg('Choose qualifying menu items. A table host can claim one stamp per qualifying serving after the bill is fully confirmed by staff and the table is closed. Leave all unchecked to pause future stamps.') +
+        '<div id="club-menu-items">' + data.menu.map((x) => checked('club-item-' + x.id, esc(x.name), data.clubEligibleItems?.includes(x.id))).join('') + '</div>' +
+        actions(primary('Save qualifying items', 'saveClubSettings')))
+    case 'saveClubSettings':
+      if (!data.platform) return
+      return mutate('clubSettings', { items: data.menu.filter((x) => $('club-item-' + x.id)?.checked).map((x) => x.id) })
+
     case 'print':
       return window.print()
     case 'download': {
