@@ -42,7 +42,7 @@ export async function route(request, env, page, call) {
   const configured = valid(env.OWNER_KEY) && valid(env.CHEF_KEY) && env.CHEF_KEY !== env.OWNER_KEY
   const json = (v, status = 200) => Response.json(v, { status, headers })
   try {
-    if (url.pathname === '/health') return json({ version: 5, configured })
+    if (url.pathname === '/health') return json({ version: 6, configured })
     if (!match && !['/', '/menu', '/cards'].includes(url.pathname))
       return new Response('Not found', { status: 404 })
     const cards = url.pathname.endsWith('/cards')
@@ -66,7 +66,7 @@ export async function route(request, env, page, call) {
     } else {
       const tenant = await call('basil', { action: 'resolve', slug }, { internal: true })
       check(tenant, 'Check restaurant address')
-      const { admin, kitchen, ledger, ...p } = tenant
+      const { admin, kitchen, ledger, invoice, rate, ...p } = tenant
       plan = p
       enabled = enabled && !p.paused && p.expires > Date.now()
       const digest = await sha(b.auth)
@@ -83,7 +83,11 @@ export async function route(request, env, page, call) {
       links = { owner, chef }
     }
     delete b.auth
-    const result = await call(slug, b, ctx)
+    const renewal = ['myRenewals', 'renewalQr', 'reportRenewal'].includes(b.action)
+    if (renewal) check(!root && role === 'owner')
+    const result = renewal
+      ? await call('basil', b, { internal: true, tenant: slug })
+      : await call(slug, b, ctx)
     if (cards) {
       const { name, tables } = result.profile
       const title = name.replace(/[<>&"]/g, '')
@@ -92,7 +96,7 @@ export async function route(request, env, page, call) {
         `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button{display:none}}</style><button onclick="print()">Print / Save PDF</button><main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><img src="' + src + '"><h2>Table ' + (i + 1) + '</h2>Select this table at checkout</article>').join('')}</main>`,
       )
     }
-    if (b.action === 'pay') result.qr = qr(result.uri)
+    if (b.action === 'pay' || b.action === 'renewalQr') result.qr = qr(result.uri)
     if (links) result.links = links
     return json(result)
   } catch (e) {

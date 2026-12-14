@@ -89,10 +89,24 @@ async function test() {
   await owner('profile', { ...first.profile, upi: 'test@bank', payee: 'Demo only' })
   A.sid = (await g('start')).sid
   assert.equal((await g('start')).sid, A.sid)
-  const code = (await g('read')).session.code
+  assert.equal((await g('read')).session.code, undefined)
   assert.equal((await g('read', { member: token() })).session, null)
   await assert.rejects(g('join', { code: '00000000' }, B))
-  B.sid = (await g('join', { code }, B)).sid
+  B.table = 2
+  assert.deepEqual(await g('start', {}, B), { occupied: true })
+  assert.deepEqual(await g('requestSeat', {}, B), { waiting: true })
+  assert.equal((await g('read', { sid: A.sid }, B)).session, null)
+  const request = (await g('read')).session.seats[0].id
+  await assert.rejects(g('admit', { sid: A.sid, request }, B))
+  await assert.rejects(chef('admit', { sid: A.sid, request }))
+  await g('decline', { request })
+  assert.equal((await g('seatStatus', {}, B)).waiting, false)
+  await g('requestSeat', {}, B)
+  await g('withdrawSeat', {}, B)
+  assert.equal((await g('read')).session.seats.length, 0)
+  await g('requestSeat', {}, B)
+  await g('admit', { request: (await owner()).visits[0].seats[0].id })
+  B.sid = (await g('seatStatus', {}, B)).sid
   assert.equal(B.sid, A.sid)
   const apple = { id: 13, q: 1, price: 499, note: 'No salt' }
   const tea = { id: 9, q: 1, price: 119, note: '' }
@@ -150,7 +164,17 @@ async function test() {
   const pay = await g('pay', { i: 0 })
   assert.match(pay.uri, /am=499.00/)
   assert.ok(pay.qr.startsWith('data:image/svg'))
+  await assert.rejects(g('pay', { i: 0 }, B))
+  await assert.rejects(g('report', { i: 0, ref: '111111111111' }, B))
+  await assert.rejects(owner('settle', { sid: s.id, i: 0, ref: '', amount: 49900 }))
+  await g('releaseShare', { i: 0 })
+  await g('pay', { i: 0 }, B)
   const ref = '123456789012'
+  await g('report', { i: 0, ref }, B)
+  assert.equal((await g('read')).session.shares[0].ref, undefined)
+  await assert.rejects(owner('reject', { sid: s.id, i: 0, ref: '', amount: 49900 }))
+  await owner('reject', { sid: s.id, i: 0, ref, amount: 49900 })
+  assert.equal((await g('read')).session.shares[0].rejected, true)
   await g('report', { i: 0, ref })
   await assert.rejects(g('report', { i: 1, ref }))
   await assert.rejects(g('settle', { i: 0, ref, amount: 49900 }))
@@ -187,10 +211,48 @@ async function test() {
   await assert.rejects(call(v.links.owner, 'venues', {}, path))
   await owner('subscribe', { slug, tier: 'Pro', days: 14, fee: 0, paused: true })
   assert.equal((await call(guest, 'read', {}, path)).open, false)
+  const tenant = (a, args) => call(v.links.owner, a, args, path)
+  await owner('subscribe', { slug, tier: 'Pro', days: 0, fee: 0, rate: 650, period: 30, paused: false })
+  await assert.rejects(owner('issueNow', { slug }))
+  await owner('billingDestination', { on: true })
+  const issued = await owner('issueNow', { slug })
+  const invoice = issued.invoice.id
+  await assert.rejects(call(guest, 'myRenewals', {}, path))
+  await assert.rejects(call(v.links.chef, 'renewalQr', { invoice }, path))
+  await assert.rejects(owner('myRenewals', { slug }))
+  assert.equal((await tenant('read')).plan.invoice, undefined)
+  const payPlan = await tenant('renewalQr', { invoice })
+  assert.match(payPlan.uri, /am=650.00/)
+  assert.ok(payPlan.qr.startsWith('data:image/svg'))
+  await assert.rejects(tenant('reportRenewal', { invoice, ref }))
+  const renewal = { slug, invoice, ref: '123456789099', fee: 650, approve: true }
+  await tenant('reportRenewal', renewal)
+  await assert.rejects(tenant('reviewRenewal', renewal))
+  await assert.rejects(owner('reviewRenewal', { ...renewal, fee: 640 }))
+  await owner('reviewRenewal', { ...renewal, approve: false })
+  assert.ok((await tenant('myRenewals')).invoice.rejected)
+  await tenant('reportRenewal', renewal)
+  assert.equal((await tenant('myRenewals')).expires, issued.expires)
+  await owner('reviewRenewal', renewal)
+  await assert.rejects(owner('reviewRenewal', renewal))
+  const renewed = await tenant('myRenewals')
+  assert.equal(renewed.expires, issued.expires + 30 * 86400000)
+  assert.equal(renewed.ledger[0].ref, renewal.ref)
+  assert.equal(renewed.invoice, undefined)
+  const early = await owner('createVenue', { slug: 'other-room', name: 'Other' })
+  await owner('subscribe', { slug: early.slug, tier: 'Pro', days: 0, fee: 0, rate: 250, period: 30, paused: false })
+  const time = Date.now
+  try {
+    Date.now = () => early.expires - 5 * 86400000
+    const next = await call(early.links.owner, 'myRenewals', {}, '/r/other-room/')
+    assert.equal(next.invoice.fee, 250)
+    assert.equal((await call(early.links.owner, 'myRenewals', {}, '/r/other-room/')).invoice.id, next.invoice.id)
+    await assert.rejects(call(early.links.owner, 'renewalQr', { invoice }, '/r/other-room/'))
+  } finally { Date.now = time }
   await owner('rotateKeys', { slug })
   await assert.rejects(call(v.links.owner, 'read', {}, path))
   console.log(
-    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, tenants, plans, key rotation',
+    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, tenants, plans, renewal checks, key rotation',
   )
 }
 test().catch((e) => {

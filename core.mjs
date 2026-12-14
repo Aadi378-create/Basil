@@ -103,6 +103,10 @@ function bill(s, orders) {
         }))
   return { total, shares: shares.map((x, i) => ({ ...x, i, ...s.paid[i] })).filter((x) => x.amount > 0) }
 }
+function paymentLink(upi, payee, tr, tn, amount) {
+  const params = { pa: upi, pn: payee, tr, tn, am: (amount / 100).toFixed(2), cu: 'INR' }
+  return 'upi://pay?' + Object.entries(params).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&')
+}
 export function create(exec, all, run) {
   const one = (q, ...p) => all(q, ...p)[0]
   exec(`CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
@@ -116,6 +120,8 @@ export function create(exec, all, run) {
  CREATE TABLE IF NOT EXISTS tenants(slug TEXT PRIMARY KEY,body TEXT);
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,at INTEGER,kind TEXT,body TEXT);
  CREATE INDEX IF NOT EXISTS by_time ON entries(at);
+ CREATE TABLE IF NOT EXISTS seat_requests(id TEXT PRIMARY KEY,sid TEXT,member TEXT UNIQUE,name TEXT,expires INTEGER);
+ CREATE INDEX IF NOT EXISTS by_visit ON seat_requests(sid);
  CREATE TABLE IF NOT EXISTS codes(ref TEXT PRIMARY KEY,sid TEXT);`)
   const get = (k, d) => {
     const r = one('SELECT v FROM settings WHERE k=?', k)
@@ -154,7 +160,7 @@ export function create(exec, all, run) {
     run(
       'INSERT INTO visits VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET code=excluded.code,updated=excluded.updated,closed=excluded.closed,body=excluded.body',
       s.id,
-      s.closed ? null : s.code,
+      null,
       Date.now(),
       +!!s.closed,
       JSON.stringify(s),
@@ -165,6 +171,7 @@ export function create(exec, all, run) {
     let r = one('SELECT body FROM tenants WHERE slug=?', slug)
     return r ? JSON.parse(r.body) : null
   }
+  const storeVenue = (p) => run('INSERT OR REPLACE INTO tenants VALUES(?,?)', p.slug, JSON.stringify(p))
   const publicPlan = ({ admin, kitchen, ...p }) => p
   return function api(b, ctx) {
     const { role, slug, enabled, plan } = ctx,
@@ -173,50 +180,6 @@ export function create(exec, all, run) {
       platform = admin && slug === 'basil'
     const a = b.action,
       now = Date.now()
-    if (a === 'resolve') {
-      check(ctx.internal === true)
-      return tenant(b.slug)
-    }
-    if (['createVenue', 'subscribe', 'rotateKeys', 'venues'].includes(a)) {
-      check(platform)
-      if (a === 'venues') return all('SELECT body FROM tenants').map((r) => publicPlan(JSON.parse(r.body)))
-      const k = b.slug
-      check(
-        typeof k === 'string' && /^[a-z][a-z0-9-]{2,31}$/.test(k) && k !== 'basil',
-        'Check restaurant address',
-      )
-      let p = tenant(k)
-      if (a === 'createVenue') {
-        check(!p && valid(b.name, 36), 'Check name or address already used')
-        p = {
-          slug: k,
-          name: b.name.trim(),
-          tier: 'Trial',
-          expires: now + 14 * day,
-          paused: false,
-          ledger: [],
-        }
-      }
-      check(p)
-      if (a === 'subscribe') {
-        check(
-          ['Trial', 'Essentials', 'Pro'].includes(b.tier) && int(b.days, 0, 730) && int(b.fee),
-          'Check plan',
-        )
-        Object.assign(p, { tier: b.tier, paused: !!b.paused })
-        if (b.days) {
-          p.expires = Math.max(now, p.expires) + day * b.days
-          p.ledger.unshift({ at: now, fee: b.fee, days: b.days, tier: p.tier })
-          log('renewal', { slug: k, ...p.ledger[0] })
-          p.ledger = p.ledger.slice(0, 24)
-        }
-      } else {
-        check(ctx.keys)
-        Object.assign(p, ctx.keys)
-      }
-      run('INSERT OR REPLACE INTO tenants VALUES(?,?)', k, JSON.stringify(p))
-      return publicPlan(p)
-    }
     const profile = get('profile', {
       name: plan?.name || 'Basil',
       accent: '#174b3a',
@@ -226,6 +189,116 @@ export function create(exec, all, run) {
       specials: [],
       tables: 4,
     })
+    const renewalsEnabled = !!(profile.upi && profile.payee && get('billingDestination', false))
+    function issue(p, immediate = false) {
+      if (p && !p.invoice && p.rate && !p.paused && renewalsEnabled &&
+          (immediate || now >= p.expires - 7 * day)) {
+        p.invoice = {
+          id: key().slice(0, 20), at: now, due: p.expires, ...p.rate,
+          upi: profile.upi, payee: profile.payee,
+        }
+        storeVenue(p)
+      }
+      return p
+    }
+    function extend(p, entry) {
+      p.expires = Math.max(now, p.expires) + day * entry.days
+      p.tier = entry.tier
+      p.ledger.unshift({ at: now, ...entry, until: p.expires })
+      log('renewal', { slug: p.slug, ...p.ledger[0] })
+      p.ledger = p.ledger.slice(0, 24)
+    }
+    function recordReference(ref, target) {
+      check(typeof ref === 'string' && /^[0-9]{12}$/.test(ref), 'Check 12-digit bank reference')
+      check(!one('SELECT ref FROM codes WHERE ref=?', ref), 'Already reported')
+      run('INSERT INTO codes VALUES(?,?)', ref, target)
+    }
+    if (a === 'resolve') {
+      check(ctx.internal === true)
+      return issue(tenant(b.slug))
+    }
+    if (['myRenewals', 'renewalQr', 'reportRenewal'].includes(a)) {
+      check(ctx.internal === true && ctx.tenant)
+      const p = issue(tenant(ctx.tenant))
+      check(p)
+      if (a === 'myRenewals') return publicPlan(p)
+      const x = p.invoice
+      check(x && !p.paused && x.id === b.invoice && !x.ref, 'Check the current renewal')
+      if (a === 'renewalQr') {
+        check(renewalsEnabled && x.upi === profile.upi && x.payee === profile.payee, 'Please contact Basil')
+        return { uri: paymentLink(x.upi, x.payee, 'R' + x.id, 'Renewal ' + x.id, x.fee * 100) }
+      }
+      recordReference(b.ref, 'renewal:' + x.id)
+      x.ref = b.ref
+      x.reported = now
+      delete x.rejected
+      log('renewalReported', { slug: p.slug, invoice: x.id })
+      storeVenue(p)
+      return {}
+    }
+    if (a === 'billingDestination') {
+      check(platform && (!b.on || (profile.upi && profile.payee)), 'Check merchant payment settings')
+      put('billingDestination', !!b.on)
+      return {}
+    }
+    if (['createVenue', 'subscribe', 'rotateKeys', 'venues', 'issueNow', 'reviewRenewal', 'voidRenewal'].includes(a)) {
+      check(platform)
+      if (a === 'venues')
+        return all('SELECT body FROM tenants').map((r) => publicPlan(issue(JSON.parse(r.body))))
+      const k = b.slug
+      check(
+        typeof k === 'string' && /^[a-z][a-z0-9-]{2,31}$/.test(k) && k !== 'basil',
+        'Check restaurant address',
+      )
+      let p = tenant(k)
+      if (a === 'createVenue') {
+        check(!p && valid(b.name, 36), 'Check name or address already used')
+        p = { slug: k, name: b.name.trim(), tier: 'Trial', expires: now + 14 * day, paused: false, ledger: [] }
+      }
+      check(p)
+      if (a === 'subscribe') {
+        check(['Trial', 'Essentials', 'Pro'].includes(b.tier) && int(b.days, 0, 730) && int(b.fee), 'Check plan')
+        if (b.rate !== undefined) {
+          check(int(b.rate) && int(b.period, 1, 730), 'Check renewal amount and days')
+          p.rate = b.rate ? { fee: b.rate, days: b.period, tier: b.tier } : null
+        }
+        p.paused = !!b.paused
+        if (b.days) {
+          check(!p.invoice, 'Check the open invoice before extending access')
+          extend(p, { fee: b.fee, days: b.days, tier: b.tier, method: 'Offline' })
+        }
+        issue(p)
+      } else if (a === 'issueNow') {
+        check(!p.invoice && !p.paused && p.rate && renewalsEnabled, 'Check the plan and renewal payment settings')
+        issue(p, true)
+      } else if (a === 'reviewRenewal' || a === 'voidRenewal') {
+        const x = p.invoice
+        check(x && x.id === b.invoice, 'Check the current renewal')
+        if (a === 'voidRenewal') {
+          check(!x.ref, 'Check pending transfer first')
+          delete p.invoice
+          p.rate = null
+          log('voidRenewal', { slug: k, invoice: x.id })
+        } else {
+          check(x.ref && b.ref === x.ref && x.fee === b.fee && typeof b.approve === 'boolean', 'Check amount and reference again')
+          if (b.approve) {
+            extend(p, { fee: x.fee, days: x.days, tier: x.tier, id: x.id, ref: x.ref, method: 'UPI' })
+            delete p.invoice
+          } else {
+            run('DELETE FROM codes WHERE ref=?', x.ref)
+            delete x.ref
+            delete x.reported
+            x.rejected = now
+            log('renewalRejected', { slug: k, invoice: x.id })
+          }
+        }
+      } else {
+        check(ctx.keys)
+        Object.assign(p, ctx.keys)
+      }
+      storeVenue(p)
+      return publicPlan(p)
+    }
     const open = !!get('open', 1) && enabled,
       stock = get('pantry', {}),
       clean = get('clean', {})
@@ -261,7 +334,7 @@ export function create(exec, all, run) {
     let s = sid ? visit(sid) : null,
       who = s ? s.people.findIndex((x) => x.key === b.member) : -1
     // A party that never sent an order must not block the next seating indefinitely.
-    if (a === 'start' || a === 'join' || (staff && a === 'read')) {
+    if (a === 'start' || a === 'requestSeat' || (staff && a === 'read')) {
       for (const row of all('SELECT id,body FROM visits WHERE closed=0 AND updated<?', now - 30 * 60000)) {
         if (!one('SELECT id FROM rounds WHERE sid=? LIMIT 1', row.id)) {
           const v = JSON.parse(row.body)
@@ -277,7 +350,11 @@ export function create(exec, all, run) {
     function publicVisit(v, list, idx) {
       const { people, paid, feedback, code, ...plain } = v
       const balance = bill(v, list)
-      if (!admin) balance.shares = balance.shares.map(({ ref, ...share }) => share)
+      balance.shares = balance.shares.map(({ ref, payer, holdUntil, ...share }) => ({
+        ...share,
+        ...(admin && ref ? { ref } : {}),
+        ...(holdUntil > now ? { holdUntil, mine: idx === payer } : {}),
+      }))
       if (staff && !admin) {
         delete plain.upi
         delete plain.payee
@@ -286,7 +363,9 @@ export function create(exec, all, run) {
         ...plain,
         people: people.map((p) => p.name),
         who: idx,
-        code: staff || v.closed ? '' : code,
+        seats: (admin || idx === 0) && !v.closed && !v.mode
+          ? all('SELECT id,name FROM seat_requests WHERE sid=? AND expires>? ORDER BY expires', v.id, now)
+          : [],
         rated: !!feedback?.[idx],
         ...balance,
       }
@@ -324,6 +403,7 @@ export function create(exec, all, run) {
               stock,
               plan,
               enabled,
+              ...(platform ? { renewalsEnabled } : {}),
               events: all(
                 'SELECT at,kind,body FROM entries WHERE at>? ORDER BY id DESC LIMIT 25',
                 now - day,
@@ -332,55 +412,64 @@ export function create(exec, all, run) {
           : {}),
       }
     }
-    if (a === 'start' || a === 'join') {
-      check(!staff && open, 'Ordering paused')
-      check(
-        typeof b.member === 'string' && /^[a-f0-9]{32}$/.test(b.member) && valid(b.name, 24),
-        'Check display name',
-      )
-      if (a === 'join') {
-        check(typeof b.code === 'string' && /^[A-F0-9]{8}$/.test(b.code), 'Check table code')
-        const id = one('SELECT id FROM visits WHERE code=? AND closed=0', b.code)?.id
-        s = id ? visit(id) : null
-        check(s && !s.mode, 'Check table code or bill status')
-      } else {
-        check(int(b.table, 1, profile.tables), 'Choose table number')
-        const live = active()
-        const existing = live.find((v) => v.people.some((p) => p.key === b.member))
-        if (existing) {
-          check(existing.t === b.table, 'Please finish your existing visit first')
-          return { sid: existing.id }
-        }
-        check(!clean[b.table], 'Please ask staff to reset the table')
-        check(!live.some((v) => v.t === b.table), 'Please join with the table code or ask your server')
-        s = {
-          id: key(),
-          code: key().slice(0, 8).toUpperCase(),
-          t: b.table,
-          people: [],
-          cart: [],
-          requests: [],
-          revision: 0,
-          created: now,
-          paid: {},
-          feedback: {},
-        }
+    if (['start', 'requestSeat', 'seatStatus', 'withdrawSeat'].includes(a)) {
+      check(!staff && typeof b.member === 'string' && /^[a-f0-9]{32}$/.test(b.member))
+      check(int(b.table, 1, profile.tables), 'Choose table number')
+      const live = active()
+      const existing = live.find((v) => v.people.some((p) => p.key === b.member))
+      if (existing) {
+        check(existing.t === b.table, 'Please finish your existing visit first')
+        return { sid: existing.id }
       }
-      if (!s.people.some((p) => p.key === b.member)) {
-        check(
-          !active().some((v) => v.people.some((p) => p.key === b.member)),
-          'Please finish your existing visit first',
-        )
-        check(s.people.length < 12, 'Limit 12 diners')
-        check(
-          !s.people.some((p) => p.name.toLowerCase() === b.name.trim().toLowerCase()),
-          'Choose a different name',
-        )
-        s.people.push({ key: b.member, name: b.name.trim() })
+      if (a === 'withdrawSeat') {
+        run('DELETE FROM seat_requests WHERE member=?', b.member)
+        return {}
+      }
+      const here = live.find((v) => v.t === b.table)
+      if (a === 'seatStatus') {
+        return { waiting: !!(here && !here.mode &&
+          one('SELECT id FROM seat_requests WHERE member=? AND sid=? AND expires>?', b.member, here.id, now)) }
+      }
+      check(open, 'Ordering paused')
+      check(!clean[b.table], 'Please ask staff to reset the table')
+      run('DELETE FROM seat_requests WHERE expires<=?', now)
+      const name = typeof b.name === 'string' ? b.name.trim() : ''
+      if (here) {
+        check(!here.mode, 'Please ask staff about this table’s bill')
+        if (a === 'start') return { occupied: true }
+        check(valid(name, 24), 'Check display name')
+        check(!here.people.some((p) => p.name.toLowerCase() === name.toLowerCase()), 'Choose a different name')
+        const pending = all('SELECT member,name FROM seat_requests WHERE sid=?', here.id)
+        if (pending.some((x) => x.member === b.member)) return { waiting: true }
+        check(!pending.some((x) => x.name.toLowerCase() === name.toLowerCase()), 'Choose a different name')
+        check(here.people.length + pending.length < 12, 'Limit 12 diners')
+        run('INSERT OR REPLACE INTO seat_requests VALUES(?,?,?,?,?)', key(), here.id, b.member, name, now + 120000)
+        return { waiting: true }
+      }
+      check(a === 'start', 'Please choose your table again')
+      check(!name || valid(name, 24), 'Check display name')
+      run('DELETE FROM seat_requests WHERE member=?', b.member)
+      s = {
+        id: key(), t: b.table, people: [{ key: b.member, name: name || 'Diner 1' }],
+        cart: [], requests: [], revision: 1, created: now, paid: {}, feedback: {},
+      }
+      save(s)
+      return { sid: s.id }
+    }
+    if (a === 'admit' || a === 'decline') {
+      check(admin || (!staff && who === 0))
+      check(s && !s.closed && !s.mode && typeof b.request === 'string')
+      const seat = one('SELECT member,name FROM seat_requests WHERE id=? AND sid=? AND expires>?', b.request, s.id, now)
+      check(seat, 'Please refresh the table requests')
+      if (a === 'admit') {
+        check(open && s.people.length < 12, 'Check seating availability')
+        check(!active().some((v) => v.people.some((p) => p.key === seat.member)))
+        s.people.push({ key: seat.member, name: seat.name })
         s.revision++
         save(s)
       }
-      return { sid: s.id }
+      run('DELETE FROM seat_requests WHERE id=?', b.request)
+      return {}
     }
     if (a === 'clearCart') {
       if (!admin) membersOnly()
@@ -505,58 +594,50 @@ export function create(exec, all, run) {
       check(['equal', 'items', 'single'].includes(b.mode) && int(b.parts, 1, 12), 'Check split')
       s.parts = b.mode === 'equal' ? b.parts : 1
       s.mode = b.mode
+      run('DELETE FROM seat_requests WHERE sid=?', s.id)
       s.billed = now
       s.payee = profile.payee
       s.upi = profile.upi
       save(s)
       return {}
     }
-    if (['report', 'settle', 'reject', 'pay'].includes(a)) {
+    if (['report', 'settle', 'reject', 'pay', 'releaseShare'].includes(a)) {
       if (!admin) membersOnly()
       check(s && !s.closed && s.mode)
       const share = bill(s, tickets(s.id)).shares.find((x) => x.i === b.i)
       check(share && !share.confirmed, 'Already settled')
-      if (a === 'pay') {
+      const held = share.holdUntil > now
+      if (a === 'pay' || a === 'report' || a === 'releaseShare') {
+        membersOnly()
         check(!share.pending, 'Already reported')
         check(s.upi, 'Please pay at the counter')
-        const params = {
-          pa: s.upi,
-          pn: s.payee,
-          tr: 'B' + s.id.slice(0, 18) + b.i,
-          tn: 'Table ' + s.t + ' share ' + (b.i + 1),
-          am: (share.amount / 100).toFixed(2),
-          cu: 'INR',
+        check(!held || share.payer === who, 'Please wait while another diner pays')
+        if (a === 'pay') {
+          s.paid[b.i] = { payer: who, holdUntil: held ? share.holdUntil : now + 300000 }
+          save(s)
+          return {
+            uri: paymentLink(s.upi, s.payee, 'B' + s.id.slice(0, 18) + b.i,
+              'Table ' + s.t + ' share ' + (b.i + 1), share.amount),
+            until: s.paid[b.i].holdUntil,
+          }
         }
-        return {
-          uri:
-            'upi://pay?' +
-            Object.entries(params)
-              .map(([k, v]) => k + '=' + encodeURIComponent(v))
-              .join('&'),
+        if (a === 'releaseShare') {
+          check(share.payer === who)
+          delete s.paid[b.i]
+        } else {
+          recordReference(b.ref, s.id)
+          s.paid[b.i] = { pending: true, at: now, ref: b.ref }
         }
-      }
-      if (a === 'report') {
-        check(
-          s.upi && !share.pending && typeof b.ref === 'string' && /^[0-9]{12}$/.test(b.ref),
-          'Check 12-digit bank reference',
-        )
-        check(!one('SELECT ref FROM codes WHERE ref=?', b.ref), 'Already reported')
-        run('INSERT INTO codes VALUES(?,?)', b.ref, s.id)
-        s.paid[b.i] = { pending: true, at: now, ref: b.ref }
       } else {
-        check(admin)
+        check(admin && !held, 'Please wait for the payment hold to end')
+        check(b.ref === (share.ref || '') && b.amount === share.amount, 'Check amount and reference again')
         if (a === 'reject') {
           check(share.pending)
           run('DELETE FROM codes WHERE ref=?', share.ref)
-          delete s.paid[b.i]
+          s.paid[b.i] = { rejected: true }
+          log('paymentRejected', { sid: s.id, t: s.t, amount: share.amount })
         } else {
-          check(b.amount === share.amount && b.ref === (share.ref || ''), 'Check amount and reference again')
-          s.paid[b.i] = {
-            confirmed: true,
-            at: now,
-            method: share.pending ? 'UPI' : 'Counter',
-            ref: share.ref,
-          }
+          s.paid[b.i] = { confirmed: true, at: now, method: share.pending ? 'UPI' : 'Counter', ref: share.ref }
           log('payment', { sid: s.id, t: s.t, amount: share.amount, method: s.paid[b.i].method })
         }
       }
@@ -565,9 +646,11 @@ export function create(exec, all, run) {
     }
     if (a === 'reopen') {
       check(
-        admin && s && !s.closed && s.mode && Object.keys(s.paid).length === 0,
+        admin && s && !s.closed && s.mode &&
+          Object.values(s.paid).every((x) => !x.pending && !x.confirmed && !(x.holdUntil > now)),
         'Check existing payments before reopening',
       )
+      s.paid = {}
       delete s.mode
       delete s.billed
       delete s.upi
@@ -643,6 +726,7 @@ export function create(exec, all, run) {
           (b.upi === '' || (/^[a-z0-9._-]{2,64}@[a-z0-9.-]{2,32}$/i.test(b.upi) && valid(b.payee, 45))),
         'Check merchant UPI ID and name',
       )
+      if (platform && (profile.upi !== b.upi || profile.payee !== b.payee)) put('billingDestination', false)
       put('profile', {
         ...profile,
         name: b.name,
