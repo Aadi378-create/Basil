@@ -80,6 +80,17 @@ export async function route(request, env, page, call) {
     }
     check(role !== 'guest' || b.auth === guest)
     const ctx = { role, slug, enabled, plan }
+    if (['clubRead', 'clubClaim'].includes(b.action)) {
+      check(root && role === 'guest' && request.method === 'POST' &&
+        typeof b.card === 'string' && /^[a-f0-9]{64}$/.test(b.card))
+      ctx.cardHash = await sha('basil.club.card.v1:' + b.card)
+      delete b.card
+      if (b.action === 'clubClaim') {
+        check(typeof b.sid === 'string' && /^[a-f0-9]{48}$/.test(b.sid))
+        ctx.clubVisitHash = await sha('basil.club.visit.v1:' + b.sid)
+      }
+    }
+
     let links
     if (root && role === 'owner' && ['rotateKeys', 'createVenue'].includes(b.action)) {
       const owner = key(),
