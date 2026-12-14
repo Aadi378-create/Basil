@@ -80,17 +80,27 @@ export async function route(request, env, page, call) {
     }
     check(role !== 'guest' || b.auth === guest)
     const ctx = { role, slug, enabled, plan }
-    if (['clubRead', 'clubClaim'].includes(b.action)) {
+    if (['clubRead', 'clubClaim', 'clubRewardCode'].includes(b.action)) {
       check(root && role === 'guest' && request.method === 'POST' &&
         typeof b.card === 'string' && /^[a-f0-9]{64}$/.test(b.card))
       ctx.cardHash = await sha('basil.club.card.v1:' + b.card)
       delete b.card
+      if (b.action === 'clubRewardCode') {
+        ctx.rewardCode = key().slice(0, 12)
+        ctx.rewardHash = await sha('basil.club.reward.v1:' + ctx.rewardCode)
+      }
       if (b.action === 'clubClaim') {
         check(typeof b.sid === 'string' && /^[a-f0-9]{48}$/.test(b.sid))
         ctx.clubVisitHash = await sha('basil.club.visit.v1:' + b.sid)
       }
     }
 
+    if (['clubCheckReward', 'clubRedeemReward'].includes(b.action)) {
+      check(root && role === 'owner' && request.method === 'POST' &&
+        typeof b.code === 'string' && /^[a-f0-9]{12}$/.test(b.code))
+      ctx.rewardHash = await sha('basil.club.reward.v1:' + b.code)
+      delete b.code
+    }
     let links
     if (root && role === 'owner' && ['rotateKeys', 'createVenue'].includes(b.action)) {
       const owner = key(),
