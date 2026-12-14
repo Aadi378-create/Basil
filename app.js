@@ -810,7 +810,7 @@ const requests = () => data.visits.flatMap((s) => s.requests.map((x) => ({ ...x,
 function alertText() {
   const lines = requests().map((x) => 'T' + x.t + ' · ' + x.kind)
   if (admin()) {
-    const seats = data.visits.filter((v) => v.seats.length)
+    const seats = admin() ? data.visits.filter((v) => v.seats?.length) : []
     if (seats.length) lines.push('Seating requests · ' + seats.map((v) => 'T' + v.t).join(', '))
     if (data.platform && data.events.some((x) => x.kind === 'renewalReported' &&
       !data.events.some((y) => ['renewal', 'renewalRejected'].includes(y.kind) && (y.invoice || y.id) === x.invoice && y.at >= x.at)))
@@ -822,7 +822,7 @@ function alertText() {
   if (low().length) lines.push('Low stock · ' + low().join(', '))
   const n = data.events?.filter((x) => x.kind === 'cancel').length
   if (n >= 3) lines.push('Check cancellations · ' + n + ' recent tickets')
-  const pending = data.visits.filter((s) => s.shares.some((x) => x.pending))
+  const pending = admin() ? data.visits.filter((s) => s.shares.some((x) => x.pending)) : []
   if (admin() && pending.length) lines.push('Verify payments · ' + pending.map((s) => 'T' + s.t).join(', '))
   return lines.join('  /  ')
 }
@@ -880,7 +880,33 @@ function kitchen() {
     '</div>'
   )
 }
+function kitchenTables() {
+  const tickets = new Map()
+  for (const order of data.orders) {
+    if (order.state < 0 || order.state > 2) continue
+    const counts = tickets.get(order.t) || [0, 0, 0]
+    counts[order.state]++
+    tickets.set(order.t, counts)
+  }
+  return '<section aria-labelledby="kitchen-table-title"><h2 id="kitchen-table-title">Live tables</h2>' +
+    '<p class="muted">Read-only overview. Tickets and waiter requests update automatically while this screen is visible.</p>' +
+    '<div class="grid kitchen-table-grid">' +
+    Array.from({ length: data.profile.tables }, (_, i) => {
+      const t = i + 1
+      const visit = data.visits.find((v) => v.t === t)
+      const [queued, cooking, ready] = tickets.get(t) || [0, 0, 0]
+      const state = queued || cooking || ready ? 'In service' : data.clean[t] ? 'Cleaning due' :
+        visit?.billed ? 'Dining finished' : visit ? 'Seated' : 'Available'
+      return '<article class="card"><div class="spread"><h3>Table ' + t + '</h3>' +
+        flag(state, !!ready || state === 'Cleaning due') + '</div>' +
+        (visit ? '<p>' + visit.diners + (visit.diners === 1 ? ' diner' : ' diners') + '</p>' : '') +
+        '<dl><div><dt>Queued</dt><dd>' + queued + '</dd></div><div><dt>Cooking</dt><dd>' + cooking +
+        '</dd></div><div><dt>Ready</dt><dd>' + ready + '</dd></div></dl>' +
+        (visit?.requests.length ? '<p>' + visit.requests.length + ' open service request(s)</p>' : '') + '</article>'
+    }).join('') + '</div></section>'
+}
 function tables() {
+  if (!admin()) return kitchenTables()
   return (
     '<div class="grid">' +
     Array.from({ length: data.profile.tables }, (_, i) => {

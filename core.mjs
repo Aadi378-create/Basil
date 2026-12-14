@@ -397,7 +397,10 @@ export function create(exec, all, run) {
         specials,
         orders,
         session,
-        ...(staff ? { visits: active().map((v) => publicVisit(v, tickets(v.id), -1)), clean } : {}),
+        ...(admin ? { visits: active().map((v) => publicVisit(v, tickets(v.id), -1)), clean } : {}),
+        ...(role === 'chef' ? { visits: active().map((v) => ({
+          id: v.id, t: v.t, requests: v.requests, diners: v.people.length, billed: !!v.mode,
+        })), clean } : {}),
         ...(admin
           ? {
               stock,

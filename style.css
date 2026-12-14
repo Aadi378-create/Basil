@@ -847,3 +847,5 @@ dialog summary {
 dialog p, dialog small, .panel {
   overflow-wrap: anywhere;
 }
+
+.kitchen-table-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}.kitchen-table-grid h3{margin:0}.kitchen-table-grid dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem;margin:.7rem 0 0}.kitchen-table-grid dt{font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}.kitchen-table-grid dd{margin:.2rem 0 0;font-weight:750}

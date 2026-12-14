@@ -129,6 +129,9 @@ async function test() {
   await g('help', { kind: 'Water' })
   const s = (await chef()).visits[0]
   assert.equal(s.requests.length, 1)
+  assert.deepEqual(Object.keys(s).sort(), ['billed','diners','id','requests','t'])
+  assert.equal(s.diners, 2)
+  assert.equal(s.billed, false)
   await chef('resolveRequest', { sid: s.id, at: s.requests[0].at })
   await assert.rejects(g('advance', { id: o.id, state: 0 }))
   await assert.rejects(g('bill', { mode: 'single', parts: 1 }))
