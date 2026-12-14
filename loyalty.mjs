@@ -20,6 +20,14 @@ const cardScript = `(() => {
    try { return Object.entries(JSON.parse(localStorage.getItem(slipKey) || '{}')).filter(([sid, member]) =>
      /^[a-f0-9]{48}$/.test(sid) && typeof member === 'string' && /^[a-f0-9]{32}$/.test(member)) } catch { return [] }
  }
+ async function rewardRequest(card) {
+   const result = await fetch('/', {method:'POST', headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({auth:'basil-public-guest-00000000000000000',action:'clubRewardCode', card}), cache:'no-store',
+     signal:AbortSignal.timeout(10000)})
+   const data = await result.json()
+   if (!result.ok || !/^[a-f0-9]{12}$/.test(data.code) || !Number.isFinite(data.expires)) throw Error(data.error || 'Could not get a code. Try again.')
+   return data
+ }
  async function checkCard(card, slip) {
    const response = await fetch('/', {method:'POST', headers:{'Content-Type':'application/json'},
      body:JSON.stringify({auth:'basil-public-guest-00000000000000000', action:slip ? 'clubClaim' : 'clubRead', card, ...(slip ? {sid:slip[0], member:slip[1]} : {})}), cache:'no-store',
@@ -32,10 +40,19 @@ const cardScript = `(() => {
    count.hidden=false; count.textContent = stamps + (stamps === 1 ? ' stamp' : ' stamps')
    status.textContent=stamps ? 'Earned from eligible, verified visits.' : 'No stamps yet. Claim your first eligible visit from your paid receipt.'
    recovery.hidden=stamps===0
+   $('reward-progress').value=Math.min(stamps,7)
+   $('reward-status').textContent=stamps>=7 ? 'One free drink ready. Ask the counter which drinks qualify.' :
+     stamps+' of 7 stamps. '+(7-stamps)+' more for a free drink.'
+   $('reward-open').hidden=stamps<7
+   if(stamps<7) $('reward-code').hidden=true
  }
  async function refresh() {
    const card = current()
    $('claim-saved').hidden = pendingSlips().length === 0
+   $('reward-code').hidden=true
+   $('reward-open').hidden=true
+   $('reward-progress').value=0
+   $('reward-status').textContent='Collect 7 stamps for one free drink.'
    $('my-code').hidden=true; $('my-code').value=''
    if (!card) {
      count.hidden=true;recovery.hidden=true
@@ -43,6 +60,19 @@ const cardScript = `(() => {
      return
    }
    try { display((await checkCard(card)).stamps) } catch (error) { count.hidden=true;recovery.hidden=true;status.textContent=error.message }
+ }
+ $('reward-open').onclick=async()=> {
+   const card=current(), button=$('reward-open'), code=$('reward-code')
+   if(!card)return
+   button.disabled=true;code.hidden=true
+   try {
+     const result=await rewardRequest(card)
+     if(current()!==card)return
+     code.textContent='Show the counter: '+result.code.match(/.{1,4}/g).join('-').toUpperCase()
+     code.hidden=false
+     $('reward-status').textContent='Code expires in 5 minutes. Stamps are only used when staff confirms.'
+   } catch(error){$('reward-status').textContent=error.message}
+   finally{button.disabled=false}
  }
  recovery.onclick=()=>{
    const input=$('my-code')
@@ -99,10 +129,11 @@ export function loyaltyPage({env, origin, stand, qr}) {
   const join = header('For your next visit.')+
     (google ? '<div class="actions"><a class="button" rel="noreferrer" href="'+esc(google)+'">Add to Google Wallet</a></div><p class="hint">On supported Android phones, Google Wallet may remind you nearby if you allow Wallet notifications and precise background location.</p>' : '')+
     '<section><h2>My stamp card</h2><strong id="card-count" hidden></strong><p id="card-status" role="status">Checking this browser for your card…</p>'+
+    '<section aria-label="Free drink reward"><h3>7 stamps = one free drink</h3><progress id="reward-progress" max="7" value="0" aria-label="Stamps towards a free drink"></progress><p id="reward-status" role="status">Collect 7 stamps for one free drink.</p><button id="reward-open" type="button" hidden>Show a reward code</button><p><strong id="reward-code" hidden></strong></p></section>'+
     '<button id="claim-saved" type="button" hidden>Claim saved paid visits</button> <button id="recovery" type="button" hidden>Show / hide recovery code</button><input id="my-code" class="card-input" aria-label="Private recovery code" readonly hidden autocomplete="off">'+
     '<details><summary>Restore a card on this browser</summary><form id="restore"><label>Private recovery code<input id="restore-code" class="card-input" type="password" maxlength="64" autocomplete="off" spellcheck="false" required></label><button>Restore card</button></form></details>'+
     '<p>Bookmark this page to return without downloading an app. Keep your private recovery code if you change devices or clear browser data.</p>'+
-    '<p class="hint">Stamp counts are shown on this browser card, not on the optional Google Wallet card. A stamp does not promise a specific reward.</p></section>'+
+    '<p class="hint">Stamp counts are shown on this browser card, not on the optional Google Wallet card. The counter confirms which drink qualifies. Unused stamps stay on your card after redemption.</p></section>'+
     '<p class="hint">Basil doesn’t request your location or sign you up for texts or emails on this page.</p><a href="/">Back to the menu</a><script>'+cardScript+'</script>'
   const sign = header('Tap or scan to keep the Basil Club card.')+
     '<img src="'+qr(target)+'" alt="QR code for Basil Club"><a class="url" href="'+esc(target)+'">'+esc(target)+'</a>'+
