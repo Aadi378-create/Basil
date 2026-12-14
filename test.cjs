@@ -69,6 +69,14 @@ async function test() {
   assert.ok(first.menu.every((d) => d.veg))
   assert.ok(!('cost' in (await g('read')).menu[0]))
   assert.ok(!('stock' in (await chef())))
+  assert.equal((await g('read')).guestWifi, undefined)
+  await assert.rejects(g('guestWifi', { ssid: 'Unauthorised', access: 'open' }))
+  await assert.rejects(chef('guestWifi', { ssid: 'Unauthorised', access: 'open' }))
+  await assert.rejects(owner('guestWifi', { ssid: 'Guest', access: 'password' }))
+  await assert.rejects(owner('guestWifi', { ssid: 'x'.repeat(33), access: 'open' }))
+  await owner('guestWifi', { ssid: ' Basil Guests ', access: 'portal', password: 'not-a-public-field' })
+  assert.deepEqual((await g('read')).guestWifi, { ssid: 'Basil Guests', access: 'portal' })
+  assert.equal((await g('read')).guestWifi.password, undefined)
   assert.equal((await (await fetchLocal('/cards')).text()).split('<article>').length - 1, 4)
   await assert.rejects(g('start', { table: 5 }))
   await assert.rejects(g('venues'))
@@ -123,6 +131,7 @@ async function test() {
   const o = await g('order', ord)
   assert.equal((await g('order', ord)).id, o.id)
   assert.equal((await g('read', {}, B)).orders[0].total, 618)
+  assert.equal((await g('read')).orders.find((x) => x.id === o.id).state, 0)
   assert.equal((await owner()).stock.Dough.qty, 59)
   assert.equal((await owner()).stock.Lime.qty, 59)
   assert.equal((await g('read', { sid: '' })).orders.length, 0)
@@ -239,6 +248,12 @@ async function test() {
   await owner('subscribe', { slug, tier: 'Pro', days: 14, fee: 0, paused: true })
   assert.equal((await call(guest, 'read', {}, path)).open, false)
   const tenant = (a, args) => call(v.links.owner, a, args, path)
+  assert.equal((await call(guest, 'read', {}, path)).guestWifi, undefined)
+  await tenant('guestWifi', { ssid: 'Demo Guest', access: 'ask_staff' })
+  assert.deepEqual((await call(guest, 'read', {}, path)).guestWifi, { ssid: 'Demo Guest', access: 'ask_staff' })
+  assert.equal((await g('read')).guestWifi.ssid, 'Basil Guests')
+  await tenant('guestWifi', { ssid: '', access: 'ask_staff' })
+  assert.equal((await call(guest, 'read', {}, path)).guestWifi, undefined)
   await owner('subscribe', { slug, tier: 'Pro', days: 0, fee: 0, rate: 650, period: 30, paused: false })
   await assert.rejects(owner('issueNow', { slug }))
   await owner('billingDestination', { on: true })
@@ -279,10 +294,11 @@ async function test() {
   await owner('rotateKeys', { slug })
   await assert.rejects(call(v.links.owner, 'read', {}, path))
   console.log(
-    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, tenants, plans, renewal checks, key rotation',
+    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, venue-scoped guest Wi-Fi, tenants, plans, renewal checks, key rotation',
   )
 }
 test().catch((e) => {
   console.error(e)
   process.exitCode = 1
 })
+
