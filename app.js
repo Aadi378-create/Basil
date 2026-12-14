@@ -1590,7 +1590,13 @@ async function act(a, n) {
       )
     }
     case 'settle':
-      return mutate('settle', activeShare, () => manage(data.visits.find((x) => x.id === activeShare.sid)))
+      try {
+        return await mutate('settle', activeShare, () => manage(data.visits.find((x) => x.id === activeShare.sid)))
+      } catch (error) {
+        await sync()
+        manage(data.visits.find((x) => x.id === activeShare.sid))
+        throw error
+      }
     case 'reject': {
       const x = visit.shares.find((x) => x.i === Number(part))
       activeShare = { sid, i: x.i, amount: x.amount, ref: x.ref }

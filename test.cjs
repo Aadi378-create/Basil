@@ -198,6 +198,33 @@ async function test() {
     (await g('read', {}, C)).session.shares.map((x) => x.amount),
     [3967, 3967, 3966],
   )
+  // Expired payment holds must not block settlement or require a diner to pay twice.
+  const realTime = Date.now
+  try {
+    const hold = await g('pay', { i: 0 }, C)
+    Date.now = () => hold.until + 1
+    assert.equal((await g('read', {}, C)).session.shares[0].holdUntil, undefined)
+    await g('report', { i: 0, ref: '123456789020' }, C)
+    await assert.rejects(owner('reopen', { sid: C.sid }))
+    await owner('reject', { sid: C.sid, i: 0, ref: '123456789020', amount: 3967 })
+    await owner('reopen', { sid: C.sid })
+  } finally { Date.now = realTime }
+  const D = { member: token(), table: 3 }
+  D.sid = (await g('start', {}, D)).sid
+  const E = { member: token(), table: 3, name: 'E' }
+  await g('requestSeat', {}, E)
+  const expiring = (await g('read', {}, D)).session.seats[0]
+  try {
+    const later = realTime() + 121000
+    Date.now = () => later
+    await assert.rejects(owner('admit', { sid: D.sid, request: expiring.id }))
+    assert.equal((await g('seatStatus', {}, E)).waiting, false)
+    assert.equal((await g('read', {}, D)).session.seats.length, 0)
+  } finally { Date.now = realTime }
+  await g('requestSeat', {}, E)
+  const seat = (await g('read', {}, D)).session.seats[0]
+  await owner('admit', { sid: D.sid, request: seat.id })
+  assert.equal((await g('seatStatus', {}, E)).sid, D.sid)
   await owner('stock', { name: 'Dough', kind: 'set', previous: 59, qty: 0, cost: 33, min: 2 })
   const unavailable = (await owner()).menu.filter((x) => !x.available).map((x) => x.id)
   assert.deepEqual(unavailable, [1, 2, 5, 13, 15])
