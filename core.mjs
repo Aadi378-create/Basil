@@ -122,7 +122,9 @@ export function create(exec, all, run) {
  CREATE INDEX IF NOT EXISTS by_time ON entries(at);
  CREATE TABLE IF NOT EXISTS seat_requests(id TEXT PRIMARY KEY,sid TEXT,member TEXT UNIQUE,name TEXT,expires INTEGER);
  CREATE INDEX IF NOT EXISTS by_visit ON seat_requests(sid);
- CREATE TABLE IF NOT EXISTS codes(ref TEXT PRIMARY KEY,sid TEXT);`)
+ CREATE TABLE IF NOT EXISTS codes(ref TEXT PRIMARY KEY,sid TEXT);
+ CREATE TABLE IF NOT EXISTS club_stamps(visit_hash TEXT PRIMARY KEY,card_hash TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0));
+ CREATE INDEX IF NOT EXISTS club_stamps_card ON club_stamps(card_hash);`)
   const get = (k, d) => {
     const r = one('SELECT v FROM settings WHERE k=?', k)
     return r ? JSON.parse(r.v) : d
@@ -192,6 +194,13 @@ export function create(exec, all, run) {
     const wifi = get('guestWifi', null)
     const guestWifi = wifi && valid(wifi.ssid, 32) && ['ask_staff', 'open', 'portal'].includes(wifi.access)
       ? { ssid: wifi.ssid, access: wifi.access } : null
+    const clubItems = slug === 'basil' ? get('clubEligibleItems', []) : []
+    const digestOk = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
+    const clubCount = (hash) => one('SELECT COALESCE(SUM(amount),0) n FROM club_stamps WHERE card_hash=?', hash).n
+    if (a === 'clubRead') {
+      check(slug === 'basil' && role === 'guest' && digestOk(ctx.cardHash))
+      return { stamps: clubCount(ctx.cardHash) }
+    }
     const renewalsEnabled = !!(profile.upi && profile.payee && get('billingDestination', false))
     function issue(p, immediate = false) {
       if (p && !p.invoice && p.rate && !p.paused && renewalsEnabled &&
@@ -336,6 +345,17 @@ export function create(exec, all, run) {
     const sid = typeof b.sid === 'string' && /^[a-f0-9]{48}$/.test(b.sid) ? b.sid : ''
     let s = sid ? visit(sid) : null,
       who = s ? s.people.findIndex((x) => x.key === b.member) : -1
+    if (a === 'clubClaim') {
+      check(slug === 'basil' && role === 'guest' && who === 0 && s?.closed && int(s.clubEarned, 1, 1000000) &&
+        digestOk(ctx.cardHash) && digestOk(ctx.clubVisitHash), 'Please use the eligible paid receipt on the table host’s device')
+      const paid = s.mode && bill(s, tickets(s.id))
+      check(paid?.total > 0 && paid.shares.length > 0 && paid.shares.every((x) => x.confirmed),
+        'Please wait until staff confirms the full payment')
+      const before = one('SELECT card_hash FROM club_stamps WHERE visit_hash=?', ctx.clubVisitHash)
+      check(!before || before.card_hash === ctx.cardHash, 'Already claimed on a different stamp card')
+      if (!before) run('INSERT INTO club_stamps(visit_hash,card_hash,amount) VALUES(?,?,?)', ctx.clubVisitHash, ctx.cardHash, s.clubEarned)
+      return { stamps: clubCount(ctx.cardHash), added: before ? 0 : s.clubEarned }
+    }
     // A party that never sent an order must not block the next seating indefinitely.
     if (a === 'start' || a === 'requestSeat' || (staff && a === 'read')) {
       for (const row of all('SELECT id,body FROM visits WHERE closed=0 AND updated<?', now - 30 * 60000)) {
@@ -351,7 +371,7 @@ export function create(exec, all, run) {
     const active = () =>
       all('SELECT body FROM visits WHERE closed=0 ORDER BY updated DESC').map((r) => JSON.parse(r.body))
     function publicVisit(v, list, idx) {
-      const { people, paid, feedback, code, ...plain } = v
+      const { people, paid, feedback, code, clubEarned, ...plain } = v
       const balance = bill(v, list)
       balance.shares = balance.shares.map(({ ref, payer, holdUntil, ...share }) => ({
         ...share,
@@ -370,6 +390,7 @@ export function create(exec, all, run) {
           ? all('SELECT id,name FROM seat_requests WHERE sid=? AND expires>? ORDER BY expires', v.id, now)
           : [],
         rated: !!feedback?.[idx],
+        ...(slug === 'basil' && idx === 0 && int(clubEarned, 1, 1000000) ? { clubEarned } : {}),
         ...balance,
       }
     }
@@ -410,7 +431,7 @@ export function create(exec, all, run) {
               stock,
               plan,
               enabled,
-              ...(platform ? { renewalsEnabled } : {}),
+              ...(platform ? { renewalsEnabled, clubEligibleItems: clubItems } : {}),
               events: all(
                 'SELECT at,kind,body FROM entries WHERE at>? ORDER BY id DESC LIMIT 25',
                 now - day,
@@ -681,6 +702,12 @@ export function create(exec, all, run) {
         clean[s.t] = true
         put('clean', clean)
       }
+      if (admin && slug === 'basil' && s.mode && clubItems.length) {
+        const paid = bill(s, list)
+        if (paid.total > 0 && paid.shares.length > 0 && paid.shares.every((x) => x.confirmed))
+          s.clubEarned = sum(list.filter((o) => o.state === 3),
+            (o) => sum(o.items.filter((x) => int(x.q, 1, 100) && clubItems.includes(x.id)), (x) => x.q))
+      }
       s.requests = []
       s.cart = []
       s.closed = now
@@ -713,6 +740,13 @@ export function create(exec, all, run) {
     check(admin)
     if (a === 'pause') {
       put('open', +!!b.open)
+      return {}
+    }
+    if (a === 'clubSettings') {
+      check(platform)
+      check(Array.isArray(b.items) && b.items.length <= 30 &&
+        b.items.every((id) => int(id, 1, 2147483647) && !!find(id)), 'Choose up to 30 existing menu items')
+      put('clubEligibleItems', [...new Set(b.items)])
       return {}
     }
     if (a === 'guestWifi') {
