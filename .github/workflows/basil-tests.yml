@@ -20,6 +20,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: node --check app.js && npm test
       - run: npm run build
+      - run: npm install --no-save --no-audit --no-fund playwright-core@1.56.1
+      - run: node ui-test.cjs
       - run: npx wrangler deploy --dry-run
         env:
           WRANGLER_SEND_METRICS: "false"

@@ -118,6 +118,10 @@ let data,
   stats,
   days = 1,
   venues = [],
+  myPlan,
+  activeInvoice,
+  managing,
+  lastSeatAlert = '',
   printBody = '',
   activeShare
 const guest = () => data?.role === 'guest',
@@ -199,6 +203,11 @@ async function sync() {
       entrance()
     }
   }
+  if (guest() && live()) {
+    const pending = session.seats.map((x) => x.id).join(',')
+    if (pending && pending !== lastSeatAlert) toast('Someone at table ' + session.t + ' wants to join.')
+    lastSeatAlert = pending
+  }
   if (
     guest() &&
     lastState &&
@@ -222,6 +231,12 @@ async function sync() {
     }
     lastAlert = alerts
   }
+  if (admin() && view === 'Settings' && !modal) {
+    if (data.platform) venues = await call('venues')
+    else myPlan = await call('myRenewals')
+    if (n !== seq) return
+    render()
+  }
   if (admin() && view === 'Insights' && d.orders.length && JSON.stringify(d) !== lastState)
     stats = await call('stats', { days })
   const state = JSON.stringify(d)
@@ -232,7 +247,19 @@ async function sync() {
     if (modal === 'bill') billing()
     if (modal === 'cart' && live()) basket()
     if (modal === 'table') tableInfo()
+    if (modal === 'manage') manage(data.visits.find((x) => x.id === managing))
+    if (modal === 'payment') {
+      const x = session?.shares.find((x) => x.i === Number($('ref')?.dataset.share))
+      if (!x?.mine || x.pending || x.confirmed) {
+        const ref = $('ref')?.value || ''
+        if (x && !x.confirmed && !x.pending && !x.holdUntil) {
+          $('payTarget').innerHTML = msg('Your hold ended. If you paid, send the reference below. Otherwise reopen the bill.')
+          $('ref').value = ref
+        } else billing()
+      }
+    }
   }
+  if (guest() && local.waiting && !$('arrival') && !busy) await checkSeat(false)
 }
 async function refresh() {
   if (polling || busy || document.hidden) return
@@ -321,9 +348,10 @@ function menu() {
   const seated = live()
   $('tools').innerHTML = seated
     ? btn('Table ' + session.t, 'table') + btn('Call waiter', 'help')
-    : btn('Join table', 'join') + btn('Service', 'help')
+    : local.waiting ? btn('View request', 'waiting') : btn('Service', 'help')
   $('main').innerHTML =
     (!data.open ? msg('Ordering is paused. You can still browse the menu.') : '') +
+    (local.waiting ? msg('Waiting for table ' + local.waiting.table + ' · ' + btn('View request', 'waiting')) : '') +
     (session?.closed
       ? panel(
           'Table ' +
@@ -340,9 +368,9 @@ function menu() {
       : '') +
     (seated
       ? '<div class="spread">' +
-        btn(esc(session.people.join(' · ')) + ' · ' + session.code, 'table', '', 'link') +
-        (session.mode ? primary('View bill', 'bill') : btn('Share code', 'table')) +
-        '</div>'
+        btn(esc(session.people.join(' · ')), 'table', '', 'link') +
+        (session.mode ? primary('View bill', 'bill') : btn('Table details', 'table')) +
+        '</div>' + seatList(session)
       : '') +
     '<nav aria-label="Menu categories">' +
     ['', ...categories]
@@ -430,47 +458,68 @@ async function change(id, delta, custom = '', index = -1) {
     }
   }
 }
-function choice(joinOnly = false, service = false) {
-  const choices = Array.from({ length: data.profile.tables }, (_, i) => [i + 1, 'Table ' + (i + 1)])
+function choice(service = false) {
+  if (local.waiting) return waiting()
+  const tables = Array.from({ length: data.profile.tables }, (_, i) =>
+    '<label><input type="radio" name="tableNo" value="' + (i + 1) + '"><span>' + (i + 1) + '</span></label>',
+  ).join('')
   show(
-    joinOnly ? 'Join a table' : 'Your table',
-    '<p>' +
-      (joinOnly
-        ? 'Get the code from a diner already at your table.'
-        : 'Choose the number printed under your QR code, or use a friend’s table code.') +
-      '</p>' +
-      input(
-        'First name or nickname',
-        'diner',
-        local.name || '',
-        'text',
-        'maxlength="24" autocomplete="given-name"',
-      ) +
-      (joinOnly ? '' : select('Table number', 'tableNo', [['', 'Choose a table'], ...choices])) +
-      input(
-        joinOnly ? '8-character table code' : 'Joining friends? Enter their code instead',
-        'joinCode',
-        '',
-        'text',
-        'maxlength="8" autocapitalize="characters"',
-      ) +
-      actions(
-        primary(
-          service ? 'Continue to service' : joinOnly ? 'Join table' : 'Continue',
-          'connect',
-          service ? 'help' : joinOnly ? 'join' : 'start',
-        ),
-      ),
+    'Where are you seated?',
+    '<p>Choose the number printed below your QR.</p>' +
+      '<fieldset class="tablePicker" aria-label="Table number">' + tables + '</fieldset>' +
+      input('First name or nickname · optional', 'diner', local.name || '', 'text', 'maxlength="24" autocomplete="given-name"') +
+      actions(primary(service ? 'Continue to service' : 'Review order', 'connect', service ? 'help' : 'start')),
+    'choice',
   )
 }
-async function connect(mode) {
-  if (session?.closed) local = fresh()
-  const code = val('joinCode').toUpperCase(),
-    name = val('diner')
-  if (!name) throw Error('Enter a nickname for your order')
-  if (!code && mode === 'join') throw Error('Enter the table code')
-  const r = await call(code ? 'join' : 'start', { name, code, table: Number($('tableNo')?.value) })
-  local.sid = r.sid
+function seatList(s) {
+  return s.seats.map((x) => panel(
+    '<strong>' + esc(x.name) + ' wants to join table ' + s.t + '</strong>' +
+    '<p>Only allow diners you recognise. They can see the bill and order with you.</p>' +
+    actions(primary('Allow', 'admit', s.id + '|' + x.id) + btn('Decline', 'decline', s.id + '|' + x.id)),
+  )).join('')
+}
+function waiting() {
+  if (!local.waiting) return closeSheet()
+  show('Table ' + local.waiting.table,
+    msg('Waiting for the first diner or the restaurant to approve your request. It expires in two minutes.') +
+    actions(btn('Keep browsing', 'close') + btn('Cancel request', 'withdrawSeat')), 'waiting')
+}
+async function checkSeat(withdraw) {
+  const next = local.waiting
+  if (!next) return
+  const r = await call(withdraw ? 'withdrawSeat' : 'seatStatus', { table: next.table })
+  if (next !== local.waiting || r.waiting) return
+  delete local.waiting
+  save()
+  if (r.sid) return finishSeat(r.sid, next.mode, next.name)
+  if (modal === 'waiting') closeSheet()
+  render()
+  toast(withdraw ? 'Request cancelled' : 'Request ended. Your basket is saved.')
+}
+async function connect(mode, occupiedTable) {
+  const table = occupiedTable || Number(document.querySelector('input[name="tableNo"]:checked')?.value)
+  if (!table) throw Error('Choose your table number')
+  const name = val('diner')
+  if (session?.closed && local.sid) {
+    local = { ...fresh(), cart: local.cart }
+    save()
+  }
+  const r = await call(occupiedTable ? 'requestSeat' : 'start', { table, name })
+  if (r.occupied) return show('Table ' + table + ' is in use',
+    '<p>Eating together? Ask the first diner or the restaurant to approve you. Your basket stays private until then.</p>' +
+    input('Your first name or nickname', 'diner', name, 'text', 'maxlength="24"') +
+    actions(primary('Request access', 'requestSeat', table + '|' + mode) + btn('Change table', 'backTable', mode)))
+  if (r.waiting) {
+    local.waiting = { mode, table, name }
+    save()
+    render()
+    return waiting()
+  }
+  return finishSeat(r.sid, mode, name)
+}
+async function finishSeat(id, mode, name) {
+  local.sid = id
   local.name = name
   save()
   closeSheet()
@@ -529,13 +578,8 @@ function basket() {
   const text = $('ticketNote')?.value || ''
   show(
     live() ? 'Table ' + session.t + ' · Shared cart' : 'Your basket',
-    (live()
-      ? msg(
-          'Share code <b>' +
-            session.code +
-            '</b> with friends. Placing this round sends everyone’s items together.',
-        )
-      : '') +
+    (live() ? seatList(session) + (session.people.length > 1
+      ? msg('Placing this round sends everyone’s items together.') : '') : '') +
       (live() && local.cart.length
         ? msg('Your earlier basket hasn’t synced. ' + btn('Retry', 'merge') + btn('Discard', 'discard'))
         : '') +
@@ -570,7 +614,7 @@ function tableInfo() {
   if (!session || session.closed) return closeSheet()
   show(
     'Table ' + session.t,
-    msg('Table code <b class="big">' + session.code + '</b><br>Share only with your dining party.') +
+    seatList(session) + msg('Anyone else at your table can select this number at checkout. The first diner or restaurant approves each request.') +
       '<p>' +
       session.people.map(esc).join(' · ') +
       '</p>' +
@@ -586,7 +630,7 @@ function tableInfo() {
   )
 }
 function help() {
-  if (!live()) return choice(false, true)
+  if (!live()) return choice(true)
   show(
     'Call a waiter',
     '<p>Table ' +
@@ -716,15 +760,18 @@ function billing() {
               ? flag('Paid · ' + x.method)
               : x.pending
                 ? flag('Awaiting verification', true)
-                : s.upi
-                  ? primary('Pay via UPI', 'upi', x.i)
-                  : flag('Pay at counter', true),
+                : x.holdUntil && !x.mine
+                  ? flag('Payment in progress', true)
+                  : s.upi
+                    ? (x.rejected ? msg('Reference declined. Check with staff before paying again.') : '') +
+                      primary(x.mine ? 'Resume UPI' : 'Pay via UPI', 'upi', x.i)
+                    : flag('Pay at counter', true),
           ),
         )
         .join('') +
       (settled
         ? actions(primary('Digital receipt', 'receipt'))
-        : msg('Counter payments are confirmed by the owner.')) +
+        : msg('You can pay at the counter. The owner confirms each payment after checking it.')) +
       (!s.rated ? actions(btn('Rate your meal', 'feedback')) : flag('Thanks for your feedback'))
   if (s.closed) html += actions(btn('Start a new visit', 'fresh'))
   show('Table ' + s.t + ' · Bill', html, 'bill')
@@ -762,6 +809,14 @@ const low = () =>
 const requests = () => data.visits.flatMap((s) => s.requests.map((x) => ({ ...x, t: s.t, id: s.id })))
 function alertText() {
   const lines = requests().map((x) => 'T' + x.t + ' · ' + x.kind)
+  if (admin()) {
+    const seats = data.visits.filter((v) => v.seats.length)
+    if (seats.length) lines.push('Seating requests · ' + seats.map((v) => 'T' + v.t).join(', '))
+    if (data.platform && data.events.some((x) => x.kind === 'renewalReported' &&
+      !data.events.some((y) => ['renewal', 'renewalRejected'].includes(y.kind) && (y.invoice || y.id) === x.invoice && y.at >= x.at)))
+      lines.push('Review subscription payments in Settings')
+    if (data.plan && data.plan.expires <= Date.now() + 7 * 86400000) lines.push('Subscription due · Settings')
+  }
   const late = data.orders.filter(delay)
   if (late.length) lines.push('Delayed ' + late.map((x) => '#' + x.id).join(', '))
   if (low().length) lines.push('Low stock · ' + low().join(', '))
@@ -858,7 +913,7 @@ function tables() {
               ' items in cart · Ordered ' +
               money(s.total / 100) +
               '</small>' +
-              (admin() ? actions(primary('Manage table', 'manage', s.id)) : ''),
+              (admin() ? (s.seats.length ? flag('Seating request', true) : '') + actions(primary('Manage table', 'manage', s.id)) : ''),
           )
           .join('') +
         '</article>'
@@ -869,9 +924,10 @@ function tables() {
 }
 function manage(s) {
   if (!s) return closeSheet()
+  managing = s.id
   show(
     'Table ' + s.t + ' · ' + money(s.total / 100),
-    '<p>' +
+    seatList(s) + '<p>' +
       esc(s.people.join(', ')) +
       '</p>' +
       (s.mode
@@ -887,7 +943,8 @@ function manage(s) {
                           primary('Check transfer', 'checkpay', s.id + '|' + x.i) +
                             btn('Reject', 'reject', s.id + '|' + x.i),
                         )
-                      : actions(primary('Record counter payment', 'checkpay', s.id + '|' + x.i))),
+                      : x.holdUntil ? flag('UPI in progress', true)
+                        : actions(primary('Record counter payment', 'checkpay', s.id + '|' + x.i))),
               ),
             )
             .join('')
@@ -895,7 +952,7 @@ function manage(s) {
           ? billOptions(s)
           : msg('Cart · ' + qty(s.cart) + ' items')) +
       (s.cart.length ? actions(btn('Clear draft cart', 'clearAll', s.id + '|' + s.revision)) : '') +
-      (s.mode && s.shares.every((x) => !x.pending && !x.confirmed)
+      (s.mode && s.shares.every((x) => !x.pending && !x.confirmed && !x.holdUntil)
         ? actions(btn('Reopen ordering', 'reopen', s.id))
         : '') +
       actions(
@@ -907,6 +964,7 @@ function manage(s) {
           s.shares.some((x) => !x.confirmed),
         ),
       ),
+    'manage',
   )
 }
 function catalog() {
@@ -1108,10 +1166,11 @@ function settings() {
         ),
     ) +
     (data.platform
-      ? actions(primary('Create restaurant', 'newVenue')) +
-        msg(
-          'Subscriptions are managed manually. Renewals record fees already received. No automatic charges.',
-        ) +
+      ? panel('<h3>Restaurant subscriptions</h3>' +
+          msg('Send renewal bills to restaurant dashboards. Owners pay by UPI and you verify the bank credit. No automatic debits.') +
+          (p.upi ? actions(btn(data.renewalsEnabled ? 'Stop issuing UPI renewals' : 'Use Basil’s UPI for renewals', 'billingDestination')) :
+            '<p>Set up Basil’s UPI in Brand & payments to offer paid renewals.</p>') +
+          actions(primary('Create restaurant', 'newVenue'))) +
         venues
           .map((p) =>
             panel(
@@ -1124,6 +1183,7 @@ function settings() {
                 ' · ' +
                 stamp(p.expires) +
                 '</p>' +
+                (p.invoice ? flag((p.invoice.ref ? 'Review payment' : 'Renewal due') + ' · ' + money(p.invoice.fee), true) : '') +
                 actions(
                   '<a class="btn" href="/r/' +
                     p.slug +
@@ -1134,7 +1194,7 @@ function settings() {
             ),
           )
           .join('')
-      : '')
+      : myPlan ? renewalPanel(myPlan) : '')
   )
 }
 function staff() {
@@ -1202,7 +1262,10 @@ function render() {
 async function loadTab(name) {
   view = name
   if (view === 'Insights') stats = await call('stats', { days })
-  if (view === 'Settings' && data.platform) venues = await call('venues')
+  if (view === 'Settings') {
+    if (data.platform) venues = await call('venues')
+    else myPlan = await call('myRenewals')
+  }
   render()
 }
 function access(r) {
@@ -1230,22 +1293,59 @@ function brand() {
       actions(primary('Save settings', 'saveBrand')),
   )
 }
+function ledger(p) {
+  return '<h3>Recent renewals</h3>' + (p.ledger.map((x, i) =>
+    row(stamp(x.at) + ' · ' + x.days + ' days', money(x.fee) + ' ' +
+      btn('Receipt', 'planReceipt', p.slug + '|' + i, 'link'))).join('') || empty('No renewals yet.'))
+}
+function invoiceSummary(x) {
+  return row('<strong>' + esc(x.tier) + ' · ' + x.days + ' days</strong>', '<b>' + money(x.fee) + '</b>') +
+    '<p>Due ' + stamp(x.due) + ' IST<br><small>Invoice ' + esc(x.id) + '</small></p>'
+}
+function renewalPanel(p) {
+  const x = p.invoice
+  return panel('<h3>Subscription</h3>' +
+    (x ? invoiceSummary(x) + (x.ref ? msg('Awaiting confirmation · UPI reference ' + esc(x.ref)) :
+      p.paused ? msg('Contact Basil to resume your service.') :
+        (x.rejected ? msg('Reference declined. Check the transfer before resubmitting.') : '') +
+        actions(primary('View UPI bill', 'renewalQr', x.id))) :
+      msg(p.rate ? 'Next renewal · ' + money(p.rate.fee) + ' for ' + p.rate.days + ' days. Payment opens one week before expiry.' :
+        'No renewal bill is due.')) + ledger(p))
+}
 function subscription(p) {
+  const x = p.invoice
   show(
     'Manage ' + esc(p.name),
-    select(
-      'Plan',
-      'tier',
-      ['Trial', 'Essentials', 'Pro'].map((x) => [x, x]),
-      p.tier,
-    ) +
-      checked('paused', 'Pause new orders', p.paused) +
-      input('Extend by days', 'days', 0, 'number') +
-      input('Fee received in ₹', 'fee', 0, 'number') +
-      actions(primary('Update subscription', 'renew', p.slug)) +
-      '<p>Recent renewals</p>' +
-      p.ledger.map((x) => row(stamp(x.at) + ' · ' + x.days + ' days', money(x.fee))).join(''),
+    (x ? panel(invoiceSummary(x) +
+      (x.ref ? msg('UPI reference <b>' + esc(x.ref) + '</b><br>Check the credit to ' + esc(x.upi) + '.') +
+        actions(primary('Check transfer', 'approveRenewal', p.slug) + btn('Decline', 'declineRenewal', p.slug)) :
+        msg('Awaiting payment to ' + esc(x.upi)) + actions(btn('Cancel invoice', 'voidRenewal', p.slug)))) : '') +
+    select('Plan for next renewal', 'tier', ['Trial', 'Essentials', 'Pro'].map((v) => [v, v]), p.rate?.tier || p.tier) +
+    checked('paused', 'Pause new orders', p.paused) +
+    '<h3>Renewal terms</h3>' +
+    input('Price in ₹ · set 0 to stop future bills', 'rate', p.rate?.fee || 0, 'number', 'min="0"') +
+    input('Days per renewal', 'period', p.rate?.days || 30, 'number', 'min="1" max="730"') +
+    msg('A bill appears within seven days of expiry. Saved terms apply to the next bill. No automatic debits.') +
+    (!x ? '<details><summary>Record an offline extension</summary>' +
+      input('Days to add now', 'days', 0, 'number') + input('Amount already collected in ₹', 'fee', 0, 'number') +
+      '</details>' : '') +
+    actions(primary('Save subscription', 'renew', p.slug) +
+      (!x && p.rate && data.renewalsEnabled && !p.paused ? btn('Issue saved plan now', 'issueNow', p.slug) : '')) +
+    ledger(p),
   )
+}
+async function renewSettings() {
+  await loadTab('Settings')
+  toast('Subscription updated')
+}
+function planReceipt(p, i) {
+  const x = p.ledger[i]
+  printBody = '<h1>Basil</h1><p>Subscription receipt · ' + esc(p.name) + '</p>' +
+    row(esc(x.tier) + ' · ' + x.days + ' days', money(x.fee)) +
+    row('Confirmed', stamp(x.at) + ' IST') + (x.until ? row('Extended to', stamp(x.until) + ' IST') : '') +
+    row('Method', esc(x.method || 'Offline')) +
+    (x.id ? row('Invoice', esc(x.id)) + row('Reference', esc(x.ref)) : '')
+  show('Receipt', panel(printBody) + actions(primary('Print / Save PDF', 'print') + btn('Download', 'download')), 'receipt')
 }
 function confirmAction(title, body, action, n) {
   show(title, msg(body) + actions(btn('Go back', 'close') + primary('Confirm', action, n)))
@@ -1298,8 +1398,19 @@ async function act(a, n) {
       render()
       return basket()
     }
-    case 'join':
-      return choice(true)
+    case 'backTable':
+      return choice(n === 'help')
+    case 'requestSeat':
+      return connect(part, Number(sid))
+    case 'waiting':
+      return waiting()
+    case 'withdrawSeat':
+      return checkSeat(true)
+    case 'admit':
+    case 'decline':
+      await call(a, { sid, request: part })
+      await sync()
+      return toast(a === 'admit' ? 'Diner added' : 'Request declined')
     case 'checkout':
       return choice()
     case 'connect':
@@ -1365,7 +1476,7 @@ async function act(a, n) {
         r = await call('pay', { i: id })
       show(
         'Pay ' + money(x.amount / 100),
-        '<p>Check payee <b>' +
+        '<div id="payTarget"><p>Check payee <b>' +
           esc(session.payee) +
           '</b><br>' +
           esc(session.upi) +
@@ -1373,18 +1484,22 @@ async function act(a, n) {
           esc(r.qr) +
           '">' +
           actions('<a class="btn primary" href="' + esc(r.uri) + '">Open UPI app</a>') +
+          '<small>This share is reserved for you until ' + stamp(r.until) + '.</small></div>' +
           input(
             'After paying, enter 12-digit UPI reference',
             'ref',
             '',
             'text',
-            'inputmode="numeric" maxlength=12',
+            'inputmode="numeric" maxlength="12" data-share="' + id + '"',
           ) +
-          actions(btn('Send for verification', 'report', id)) +
-          '<small>Never enter a PIN or OTP here. Your payment stays pending until the owner confirms it.</small>',
+          actions(primary('Send for verification', 'report', id) + btn('I haven’t paid · Release share', 'releaseShare', id)) +
+          '<small>Never enter a PIN or OTP here. The owner checks your reference against the bank credit.</small>',
+        'payment',
       )
       return
     }
+    case 'releaseShare':
+      return mutate('releaseShare', { i: id }, billing)
     case 'report':
       return mutate('report', { i: id, ref: val('ref') }, billing)
     case 'feedback':
@@ -1416,7 +1531,7 @@ async function act(a, n) {
       )
       const el = document.createElement('a')
       el.href = URL.createObjectURL(file)
-      el.download = 'receipt-' + session.id.slice(0, 10) + '.html'
+      el.download = 'receipt-' + (session?.id || 'subscription').slice(0, 12) + '.html'
       el.click()
       setTimeout(() => URL.revokeObjectURL(el.href), 1500)
       return
@@ -1476,8 +1591,14 @@ async function act(a, n) {
     }
     case 'settle':
       return mutate('settle', activeShare, () => manage(data.visits.find((x) => x.id === activeShare.sid)))
-    case 'reject':
-      return mutate('reject', { sid, i: Number(part) }, () => manage(data.visits.find((x) => x.id === sid)))
+    case 'reject': {
+      const x = visit.shares.find((x) => x.i === Number(part))
+      activeShare = { sid, i: x.i, amount: x.amount, ref: x.ref }
+      return confirmAction('Decline this report?', 'Reference ' + esc(x.ref) + ' · ' + money(x.amount / 100) +
+        '. The diner can correct the reference. No refund will be sent.', 'rejectYes', '')
+    }
+    case 'rejectYes':
+      return mutate('reject', activeShare, () => manage(data.visits.find((x) => x.id === activeShare.sid)))
     case 'pause':
       return mutate('pause', { open: !data.open })
     case 'edit':
@@ -1544,12 +1665,57 @@ async function act(a, n) {
     }
     case 'subscription':
       return subscription(venues.find((x) => x.slug === n))
+    case 'planReceipt':
+      return planReceipt(data.platform ? venues.find((x) => x.slug === sid) : myPlan, Number(part))
     case 'renew':
-      return mutate(
-        'subscribe',
-        { slug: n, tier: val('tier'), paused: $('paused').checked, days: num('days'), fee: num('fee') },
-        () => loadTab('Settings'),
-      )
+      if ($('fee') && num('fee') && !num('days')) throw Error('Enter the extension in days')
+      return mutate('subscribe', {
+        slug: n, tier: val('tier'), paused: $('paused').checked, rate: num('rate'), period: num('period'),
+        days: $('days') ? num('days') : 0, fee: $('fee') ? num('fee') : 0,
+      }, renewSettings)
+    case 'billingDestination':
+      return confirmAction(data.renewalsEnabled ? 'Stop issuing renewal bills?' : 'Use this payee for subscriptions?',
+        data.renewalsEnabled ? 'Existing invoices stay on record. Check any transfers already in progress.' :
+          esc(data.profile.payee) + ' · ' + esc(data.profile.upi) + '. Other restaurant owners will see this on their bills.',
+        'saveDestination', data.renewalsEnabled ? 'off' : 'on')
+    case 'saveDestination':
+      return mutate('billingDestination', { on: n === 'on' }, renewSettings)
+    case 'issueNow': {
+      const p = venues.find((v) => v.slug === n)
+      return confirmAction('Issue renewal bill?', esc(p.name) + ' · ' + money(p.rate.fee) + ' for ' +
+        p.rate.days + ' days. The bill will appear in their dashboard.', 'issueYes', n)
+    }
+    case 'issueYes':
+      return mutate('issueNow', { slug: n }, renewSettings)
+    case 'approveRenewal':
+    case 'declineRenewal':
+    case 'voidRenewal': {
+      const p = venues.find((v) => v.slug === n), x = p.invoice
+      activeInvoice = { slug: n, invoice: x.id, fee: x.fee, ref: x.ref, approve: a === 'approveRenewal' }
+      if (a === 'voidRenewal') return confirmAction('Cancel this renewal bill?',
+        'Check for transfers first. This also stops future bills until you save new terms.', 'voidYes', '')
+      return confirmAction(activeInvoice.approve ? 'Confirm bank credit?' : 'Decline the reference?',
+        esc(p.name) + ' · ' + money(x.fee) + ' · ' + esc(x.ref) + '<br>' +
+        (activeInvoice.approve ? 'Verify the bank credit before adding ' + x.days + ' days.' :
+          'The restaurant can correct its reference. No money will move.'), 'reviewRenewal', '')
+    }
+    case 'voidYes':
+      return mutate('voidRenewal', activeInvoice, renewSettings)
+    case 'reviewRenewal':
+      return mutate('reviewRenewal', activeInvoice, renewSettings)
+    case 'renewalQr': {
+      const x = myPlan.invoice
+      const r = await call('renewalQr', { invoice: n })
+      return show('Renew subscription', invoiceSummary(x) +
+        '<p>Check payee <b>' + esc(x.payee) + '</b><br>' + esc(x.upi) + '</p>' +
+        '<img class="qr" alt="Renewal QR" src="' + esc(r.qr) + '">' +
+        actions('<a class="btn primary" href="' + esc(r.uri) + '">Open UPI app</a>') +
+        input('After paying, enter your 12-digit UPI reference', 'renewalRef', '', 'text', 'inputmode="numeric" maxlength="12"') +
+        msg('Basil will verify your payment before extending access. Never enter a PIN or OTP here.') +
+        actions(primary('Send for verification', 'reportRenewal', n)))
+    }
+    case 'reportRenewal':
+      return mutate('reportRenewal', { invoice: n, ref: val('renewalRef') }, renewSettings)
     case 'rotate':
       return confirmAction(
         'Replace staff links?',
@@ -1579,7 +1745,7 @@ document.addEventListener('visibilitychange', refresh)
 let lastPoll = 0
 setInterval(() => {
   const interval =
-    guest() && (!session || session.closed) && !data.orders.some((o) => o.state < 3) ? 30000 : 4000
+    guest() && !local.waiting && (!session || session.closed) && !data.orders.some((o) => o.state < 3) ? 30000 : 4000
   if (Date.now() - lastPoll >= interval) {
     lastPoll = Date.now()
     refresh()
