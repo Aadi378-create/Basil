@@ -1,5 +1,6 @@
 import QR from 'qrcode/lib/core/qrcode.js'
 import { check, guest, key } from './core.mjs'
+import { loyaltyPage } from './loyalty.mjs'
 const headers = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
@@ -42,6 +43,10 @@ export async function route(request, env, page, call) {
   const configured = valid(env.OWNER_KEY) && valid(env.CHEF_KEY) && env.CHEF_KEY !== env.OWNER_KEY
   const json = (v, status = 200) => Response.json(v, { status, headers })
   try {
+    if (/^\/loyalty(?:\/stand)?\/?$/.test(url.pathname)) {
+      if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, Allow: 'GET' } })
+      return html(loyaltyPage({ env, origin: url.origin, stand: url.pathname.includes('/stand'), qr }))
+    }
     if (url.pathname === '/health') return json({ version: 6, configured })
     if (!match && !['/', '/menu', '/cards'].includes(url.pathname))
       return new Response('Not found', { status: 404 })
@@ -93,7 +98,7 @@ export async function route(request, env, page, call) {
       const title = name.replace(/[<>&"]/g, '')
       const src = qr(url.origin + prefix + '/')
       return html(
-        `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button{display:none}}</style><button onclick="print()">Print / Save PDF</button><main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><img src="' + src + '"><h2>Table ' + (i + 1) + '</h2>Select this table at checkout</article>').join('')}</main>`,
+        `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button,.noprint{display:none}}</style><button onclick="print()">Print / Save PDF</button>${root ? ' <a class="noprint" href="/loyalty/stand">Basil Club counter sign</a>' : ''}<main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><img src="' + src + '"><h2>Table ' + (i + 1) + '</h2>Select this table at checkout</article>').join('')}</main>`,
       )
     }
     if (b.action === 'pay' || b.action === 'renewalQr') result.qr = qr(result.uri)
