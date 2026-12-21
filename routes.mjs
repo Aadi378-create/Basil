@@ -1,6 +1,7 @@
 import QR from 'qrcode/lib/core/qrcode.js'
 import { check, guest, key } from './core.mjs'
 import { loyaltyPage } from './loyalty.mjs'
+import { basilOrderCenter, checkOrderPosition, orderRadiusMeters } from './order-location.mjs'
 const headers = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
@@ -80,6 +81,11 @@ export async function route(request, env, page, call) {
     }
     check(role !== 'guest' || b.auth === guest)
     const ctx = { role, slug, enabled, plan }
+    const center = root && role === 'guest' ? basilOrderCenter(env) : null
+    const position = b.orderPosition
+    // Do not forward a device's location to the Durable Object or any stored order.
+    delete b.orderPosition
+    if (b.action === 'order') checkOrderPosition(center, position)
     if (['clubRead', 'clubClaim', 'clubRewardCode'].includes(b.action)) {
       check(root && role === 'guest' && request.method === 'POST' &&
         typeof b.card === 'string' && /^[a-f0-9]{64}$/.test(b.card))
@@ -123,6 +129,10 @@ export async function route(request, env, page, call) {
       )
     }
     if (b.action === 'pay' || b.action === 'renewalQr') result.qr = qr(result.uri)
+    if (center && b.action === 'read' && !cards) {
+      result.orderRadiusMeters = orderRadiusMeters
+      if (center.invalid) result.orderLocationUnavailable = true
+    }
     if (links) result.links = links
     return json(result)
   } catch (e) {

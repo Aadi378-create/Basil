@@ -45,7 +45,12 @@ function room(slug) {
   return r
 }
 const db = room('basil'),
-  env = { OWNER_KEY: db.secret('ownerV5'), CHEF_KEY: db.secret('chefV5') }
+  env = {
+    OWNER_KEY: db.secret('ownerV5'),
+    CHEF_KEY: db.secret('chefV5'),
+    BASIL_ORDER_LATITUDE: process.env.BASIL_ORDER_LATITUDE,
+    BASIL_ORDER_LONGITUDE: process.env.BASIL_ORDER_LONGITUDE,
+  }
 const ips = Object.values(os.networkInterfaces())
   .flat()
   .filter((x) => x.family === 'IPv4' && !x.internal)
