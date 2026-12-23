@@ -116,6 +116,7 @@ const states = ['Received', 'Preparing', 'Ready', 'Served', 'Cancelled']
 let data,
   session,
   category = '',
+  menuQuery = '',
   view = 'Tickets',
   busy = false,
   timer,
@@ -259,6 +260,7 @@ async function sync() {
     lastState = state
     render()
     if (modal === 'track') tracking()
+    if (modal === 'help') refreshServiceState()
     if (modal === 'bill') billing()
     if (modal === 'cart' && live()) basket()
     if (modal === 'table') tableInfo()
@@ -356,13 +358,31 @@ function card(d) {
     '</div></article>'
   )
 }
+function menuResults() {
+  const query = menuQuery.trim().toLocaleLowerCase()
+  const list = data.menu
+    .filter((d) => (!category || category === d.category) &&
+      (!query || [d.name, d.category, d.ingredients].some((v) => String(v || '').toLocaleLowerCase().includes(query))))
+    .sort((a, b) => Number(b.category === 'Combos') - Number(a.category === 'Combos'))
+  return list.length ? list.map(card).join('') : '<p class="muted" role="status">No dishes found. Try another search or category.</p>'
+}
+function offers() {
+  const deals = data.menu.filter((d) => d.available && d.saving > 0)
+  const specials = data.specials.map(dish).filter((d) => d?.available && !deals.some((x) => x.id === d.id))
+  const list = [...deals, ...specials]
+  show('Available offers',
+    (!prefix || prefix === '/r/basil'
+      ? panel('<h3>Basil Club</h3><p>Earn stamps on qualifying paid visits. Seven stamps earn a free drink.</p>' +
+        '<a class="btn primary" href="/loyalty">View my stamp card</a>') : '') +
+    (list.length ? list.map((d) => row(esc(d.name) + ' · ' + money(d.price) +
+      (d.saving > 0 ? ' · Save ' + money(d.saving) : ' · Today’s special'), btn('View', 'details', d.id))).join('') :
+      empty('No menu offers available right now.')) +
+    actions(btn('Back to menu', 'close')), 'offers')
+}
 function menu() {
   const categories = [...new Set(data.menu.map((d) => d.category))].sort(
     (a, b) => Number(b === 'Combos') - Number(a === 'Combos'),
   )
-  const list = data.menu
-    .filter((d) => !category || category === d.category)
-    .sort((a, b) => Number(b.category === 'Combos') - Number(a.category === 'Combos'))
   const specials = data.specials.map(dish).filter(Boolean)
   const seated = live()
   $('tools').innerHTML = seated
@@ -391,15 +411,18 @@ function menu() {
         (session.mode ? primary('View bill', 'bill') : btn('Table details', 'table')) +
         '</div>' + seatList(session)
       : '') +
-    '<nav aria-label="Menu categories">' +
+    '<div class="menu-discovery">' +
+      input('Search the menu', 'menuSearch', menuQuery, 'search', 'maxlength="80" autocomplete="off"') +
+      btn('Check available offers', 'offers') +
+    '</div><nav aria-label="Menu categories">' +
     ['', ...categories]
       .map((c) => btn(esc(c || 'All dishes'), 'category', c, category === c ? 'on' : ''))
       .join('') +
     '</nav>' +
     '<div class="spread title"><h1>' +
     esc(category || 'The menu') +
-    '</h1><small><i class="veg"></i>Vegetarian</small></div><div class="grid food">' +
-    list.map(card).join('') +
+    '</h1><small><i class="veg"></i>Vegetarian</small></div><div id="menuResults" class="grid food">' +
+    menuResults() +
     '</div><p class="muted">Please ask the kitchen about allergies before ordering.</p>'
   const basketItems = items()
   $('dock').innerHTML =
@@ -649,27 +672,37 @@ function tableInfo() {
     'table',
   )
 }
-function help() {
+const serviceKinds = ['Water', 'Napkins', 'Cutlery', 'Clean table', 'Bill', 'Assistance']
+function serviceState(kind) {
+  if (session.requests.some((x) => x.kind === kind)) return 'Requested'
+  const remaining = Math.ceil(((session.requestCooldowns?.[kind] || 0) - Date.now()) / 1000)
+  return remaining > 0 ? 'Try again in ' + remaining + 's' : ''
+}
+function help(selected = []) {
   if (!live()) return choice(true)
-  show(
-    'Call a waiter',
-    '<p>Table ' +
-      session.t +
-      '</p>' +
-      ['Water', 'Cutlery', 'Napkins', 'Assistance', 'Bill']
-        .map((kind) =>
-          actions(
-            primary(
-              kind + (session.requests.some((x) => x.kind === kind) ? ' · Requested' : ''),
-              'helpSend',
-              kind,
-              session.requests.some((x) => x.kind === kind),
-            ),
-          ),
-        )
-        .join('') +
-      actions(btn('View bill & split', 'bill')),
-  )
+  show('Call a waiter',
+    '<p>Table ' + session.t + ' · Pick what you need, then send one request.</p>' +
+    '<div class="service-grid">' + serviceKinds.map((kind, i) => {
+      const status = serviceState(kind)
+      return '<label class="service-option"><input type="checkbox" name="serviceKinds" value="' + esc(kind) +
+        '" id="serviceKind' + i + '"' + (status ? ' disabled' : selected.includes(kind) ? ' checked' : '') +
+        '><span>' + esc(kind) + '</span><small>' + esc(status) + '</small></label>'
+    }).join('') + '</div>' +
+    actions(primary('Call waiter', 'helpBatch') + btn('View bill & split', 'bill')), 'help')
+}
+function selectedServiceKinds() {
+  return Array.from(document.querySelectorAll('input[name="serviceKinds"]:checked:not(:disabled)'), (el) => el.value)
+}
+function refreshServiceState() {
+  if (modal !== 'help' || !live()) return
+  serviceKinds.forEach((kind, i) => {
+    const input = $('serviceKind' + i)
+    if (!input) return
+    const status = serviceState(kind)
+    input.disabled = !!status
+    if (status) input.checked = false
+    input.parentElement.querySelector('small').textContent = status
+  })
 }
 const orderLines = (o) =>
   o.items
@@ -1337,12 +1370,15 @@ function staff() {
   $('main').querySelector('nav').scrollLeft = old
 }
 function render() {
+  const searchFocused = document.activeElement?.id === 'menuSearch'
   const p = data.profile
   document.documentElement.style.setProperty('--green', p.accent)
   document.title = p.name + ' · ' + (guest() ? 'Menu' : view)
   $('logo').innerHTML = esc(p.name) + '<small>' + esc(p.tagline) + '</small>'
-  if (guest()) menu()
-  else staff()
+  if (guest()) {
+    menu()
+    if (searchFocused) $('menuSearch')?.focus()
+  } else staff()
 }
 async function loadTab(name) {
   view = name
@@ -1451,6 +1487,8 @@ async function act(a, n) {
       $('main').querySelector('nav').scrollLeft = old
       return
     }
+    case 'offers':
+      return offers()
     case 'details':
       return details(dish(id))
     case 'custom':
@@ -1540,6 +1578,11 @@ async function act(a, n) {
       return tracking()
     case 'help':
       return help()
+    case 'helpBatch': {
+      const kinds = selectedServiceKinds()
+      if (!kinds.length) return toast('Select at least one service.')
+      return mutate('help', { kinds }, () => { toast('Requests sent to staff'); help() })
+    }
     case 'helpSend':
       return mutate('help', { kind: n }, () => toast('Request sent to staff'))
     case 'release':
@@ -1890,7 +1933,13 @@ document.addEventListener('click', async (e) => {
     busy = false
   }
 })
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'menuSearch' || !guest()) return
+  menuQuery = e.target.value.slice(0, 80)
+  $('menuResults').innerHTML = menuResults()
+})
 document.addEventListener('visibilitychange', refresh)
+setInterval(refreshServiceState, 1000)
 let lastPoll = 0
 setInterval(() => {
   const interval =
