@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const sheet={open:false,scrollTop:0,innerHTML:'',addEventListener(){},showModal(){this.open=true},close(){this.open=false}}
-const context=vm.createContext({crypto, location:{hash:'',pathname:'/'},localStorage:{getItem(){return null},setItem(){}},document:{getElementById(id){if(id==='sheet')return sheet;return null},addEventListener(){},querySelectorAll(){return[]}},setInterval(){},setTimeout(){},clearTimeout(){}, console,Date})
+const context=vm.createContext({crypto, URLSearchParams, location:{hash:'',pathname:'/',search:''},localStorage:{getItem(){return null},setItem(){}},document:{getElementById(id){if(id==='sheet')return sheet;return null},addEventListener(){},querySelectorAll(){return[]}},setInterval(){},setTimeout(){},clearTimeout(){}, console,Date})
 vm.runInContext(fs.readFileSync('app.js','utf8').replace(/\nrefresh\(\)\s*$/,'\n'),context)
 vm.runInContext(`data={role:'guest',open:true,specials:[1],menu:[{id:1,name:'Margherita',category:'Pizza',ingredients:'Basil, cheese',price:299,available:true,minutes:15},{id:9,name:'Iced tea',category:'Drinks',ingredients:'Peach',price:119,available:true,minutes:4},{id:13,name:'Pizza combo',category:'Combos',price:399,saving:30,available:true,parts:[1,9],minutes:15}]};menuQuery='peach'`,context)
 assert.match(vm.runInContext('menuResults()',context),/Iced tea/)
@@ -18,3 +18,18 @@ assert.match(sheet.innerHTML,/value="Clean table" id="serviceKind3" disabled/)
 assert.match(sheet.innerHTML,/Try again in/)
 assert.match(sheet.innerHTML,/data-a="helpBatch"/)
 console.log('PASS: UI render checks for search, offers, stamps, multi-request, and cooldown state')
+
+vm.runInContext("data.profile={tables:4};location.search='?table=3';choice()",context)
+assert.match(sheet.innerHTML,/name="tableNo" value="3" checked/)
+assert.equal((sheet.innerHTML.match(/ checked/g)||[]).length,1)
+assert.match(sheet.innerHTML,/Confirm it or choose another table/)
+for (const query of ['?table=0','?table=9','?table=01','?table=2&table=3','?table=2.5','?table=%3Cimg%3E','']) {
+  context.location.search=query
+  vm.runInContext('choice()',context)
+  assert.doesNotMatch(sheet.innerHTML,/ checked/)
+  assert.match(sheet.innerHTML,/Pick|Choose the number/)
+}
+vm.runInContext("location.pathname='/r/demo';location.search='?table=2';choice()",context)
+assert.match(sheet.innerHTML,/name="tableNo" value="2" checked/)
+assert.equal(vm.runInContext('local.sid',context),'', 'selecting or rendering a QR hint must not start a visit')
+console.log('PASS: valid QR prefill, tenant QR, no automatic reservation, invalid hints and manual entry')

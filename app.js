@@ -191,6 +191,24 @@ async function call(action, args = {}) {
   if (!r.ok || d.error) throw Error(d.error || 'Please retry')
   return d
 }
+function currentOrderPosition() {
+  if (!navigator.geolocation) return Promise.reject(Error('Location access is needed to order. Ask staff for help.'))
+  toast('Checking your location…')
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords, timestamp }) => resolve({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
+        capturedAt: timestamp,
+      }),
+      (error) => reject(Error(error.code === 1
+        ? 'Allow precise location in your browser, then try again.'
+        : 'Could not get a precise location. Try again closer to the restaurant or ask staff.')),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
+    )
+  })
+}
 function ping() {
   if (!sound) return
   const o = sound.createOscillator(),
@@ -501,14 +519,24 @@ async function change(id, delta, custom = '', index = -1) {
     }
   }
 }
+function qrTableHint(search, tableCount) {
+  const values = new URLSearchParams(search).getAll('table')
+  if (values.length !== 1 || !/^[1-9]\d*$/.test(values[0])) return null
+  const table = Number(values[0])
+  return Number.isSafeInteger(table) && table <= tableCount ? table : null
+}
 function choice(service = false) {
   if (local.waiting) return waiting()
+  const suggested = qrTableHint(location.search, data.profile.tables)
   const tables = Array.from({ length: data.profile.tables }, (_, i) =>
-    '<label><input type="radio" name="tableNo" value="' + (i + 1) + '"><span>' + (i + 1) + '</span></label>',
+    '<label><input type="radio" name="tableNo" value="' + (i + 1) + '"' +
+      (suggested === i + 1 ? ' checked' : '') + '><span>' + (i + 1) + '</span></label>',
   ).join('')
   show(
     'Where are you seated?',
-    '<p>Choose the number printed below your QR.</p>' +
+    (suggested
+      ? '<p>Your QR suggests table ' + suggested + '. Confirm it or choose another table.</p>'
+      : '<p>Choose the number printed below your QR.</p>') +
       '<fieldset class="tablePicker" aria-label="Table number">' + tables + '</fieldset>' +
       input('First name or nickname · optional', 'diner', local.name || '', 'text', 'maxlength="24" autocomplete="given-name"') +
       actions(primary(service ? 'Continue to service' : 'Review order', 'connect', service ? 'help' : 'start')),
@@ -637,12 +665,17 @@ function basket() {
               : '') +
           (live() ? note('ticketNote', 'Instructions for the kitchen', text) : '') +
           row('<b>Round total</b>', '<b>' + money(price(xs)) + '</b>') +
+          (live() && data.orderRadiusMeters
+            ? msg(data.orderLocationUnavailable
+              ? 'Online ordering is temporarily unavailable. Ask staff for help.'
+              : 'When you place this order, we check that you are within ' + data.orderRadiusMeters + ' metres of the restaurant.')
+            : '') +
           actions(
             primary(
               live() ? 'Place order for table ' + session.t : 'Choose table at checkout',
               live() ? 'order' : 'checkout',
               live() ? session.revision : '',
-              !data.open,
+              !data.open || (live() && data.orderLocationUnavailable),
             ),
           ) +
           actions(
@@ -1567,9 +1600,18 @@ async function act(a, n) {
     case 'table':
       return tableInfo()
     case 'order': {
-      await call('order', { revision: id, note: val('ticketNote') })
-      local.token = random()
-      save()
+      const note = val('ticketNote'), originalSid = local.sid
+      if (data.orderLocationUnavailable) throw Error('Online ordering is temporarily unavailable. Ask staff for help.')
+      const position = data.orderRadiusMeters ? { orderPosition: await currentOrderPosition() } : {}
+      if (originalSid !== local.sid) throw Error('Menu changed. Review the shared cart.')
+      if (!session || id !== session.revision) throw Error('Menu changed. Review the shared cart.')
+      const attempt = JSON.stringify([local.sid, id])
+      if (local.orderAttempt !== attempt) {
+        local.token = random()
+        local.orderAttempt = attempt
+        save()
+      }
+      await call('order', { revision: id, note, ...position })
       closeSheet()
       await sync()
       return tracking()

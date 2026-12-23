@@ -47,7 +47,10 @@ function fetchLocal(path, body) {
     ),
     env,
     'html',
-    (slug, b, c) => room(slug)(b, c),
+    (slug, b, c) => {
+      assert.equal(Object.hasOwn(b, 'orderPosition'), false)
+      return room(slug)(b, c)
+    },
   )
 }
 async function call(auth, action = 'read', args = {}, path = '/') {
@@ -91,7 +94,13 @@ async function test() {
   await owner('guestWifi', { ssid: ' Basil Guests ', access: 'portal', password: 'not-a-public-field' })
   assert.deepEqual((await g('read')).guestWifi, { ssid: 'Basil Guests', access: 'portal' })
   assert.equal((await g('read')).guestWifi.password, undefined)
-  assert.equal((await (await fetchLocal('/cards')).text()).split('<article>').length - 1, 4)
+  const cards = await (await fetchLocal('/cards')).text()
+  assert.equal(cards.split('<article>').length - 1, 4)
+  const links = [...cards.matchAll(/<a href="([^"]+)"><img alt="QR for table (\d+)" src="([^"]+)"/g)]
+  assert.deepEqual(links.map((x) => x[1]), [1, 2, 3, 4].map((n) => origin + '/?table=' + n))
+  assert.equal(new Set(links.map((x) => x[3])).size, 4, 'each printed QR encodes a different destination')
+  await fetchLocal('/?table=2')
+  assert.equal((await owner()).visits.length, 0, 'opening a table QR does not reserve it')
   await assert.rejects(g('start', { table: 5 }))
   await assert.rejects(g('venues'))
   await assert.rejects(chef('stats'))
@@ -142,7 +151,28 @@ async function test() {
   assert.equal(joined.session.cart.length, 2)
   await assert.rejects(g('order', { revision: rev - 1, token: token(), note: '' }))
   const ord = { token: token(), revision: rev, note: 'Together' }
-  const o = await g('order', ord)
+  // Synthetic center and handset locations; no requests go to production.
+  const locate = (metres, accuracy = 10) => ({
+    latitude: metres / 6371008.8 * 180 / Math.PI, longitude: 0, accuracy, capturedAt: Date.now(),
+  })
+  env.BASIL_ORDER_LATITUDE = '0'
+  assert.equal((await g('read')).orderLocationUnavailable, true)
+  assert.equal((await g('read')).orderRadiusMeters, 200)
+  assert.equal((await owner()).orderRadiusMeters, undefined)
+  await assert.rejects(g('order', ord), /restaurant location is being configured/)
+  env.BASIL_ORDER_LONGITUDE = '0'
+  assert.equal((await g('read')).orderRadiusMeters, 200)
+  await assert.rejects(g('order', ord), /allow location access/)
+  await assert.rejects(g('order', {...ord, orderPosition: locate(201, 1)}), /within 200 metres/)
+  await assert.rejects(g('order', {...ord, orderPosition: locate(195)}), /move closer/)
+  await assert.rejects(g('order', {...ord, orderPosition: locate(0, 51)}), /precise location/)
+  await assert.rejects(g('order', {...ord, orderPosition: {...locate(0), capturedAt: Date.now() - 61000}}), /allow location access/)
+  await assert.rejects(g('order', {...ord, orderPosition: {...locate(0), latitude: '0'}}), /allow location access/)
+  assert.equal((await g('read')).session.cart.length, 2)
+  assert.equal((await owner()).stock.Dough.qty, 60)
+  ord.orderPosition = locate(190) // 190 m + 10 m uncertainty: inclusive 200 m boundary.
+  const o = await call(guest, 'order', { ...A, ...ord }, '/?table=2')
+  assert.equal((await chef()).orders.find((ticket) => ticket.id === o.id).t, 2)
   assert.equal((await g('order', ord)).id, o.id)
   assert.equal((await g('read', {}, B)).orders[0].total, 618)
   assert.equal((await g('read')).orders.find((x) => x.id === o.id).state, 0)
@@ -182,7 +212,7 @@ async function test() {
     return (
       await g(
         'order',
-        { revision: (await g('read', {}, user)).session.revision, token: token(), note: '' },
+        { revision: (await g('read', {}, user)).session.revision, token: token(), note: '', orderPosition: locate(0) },
         user,
       )
     ).id
@@ -289,6 +319,10 @@ async function test() {
   const slug = 'test-room',
     path = '/r/' + slug + '/'
   const v = await owner('createVenue', { slug, name: 'Demo Cafe' })
+  assert.equal((await call(guest, 'read', {}, path)).orderRadiusMeters, undefined)
+  const venueCards = await (await fetchLocal(path+'cards')).text()
+  assert.ok(venueCards.includes('href="' + origin + path + '?table=2"'))
+  assert.ok(!venueCards.includes('href="' + origin + '/?table=2"'))
   const other = await call(v.links.owner, 'read', {}, path)
   assert.equal(other.profile.name, 'Demo Cafe')
   assert.equal(other.stock.Dough.qty, 60)
@@ -379,7 +413,7 @@ async function test() {
   await owner('rotateKeys', { slug })
   await assert.rejects(call(v.links.owner, 'read', {}, path))
   console.log(
-    'PASS: migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, venue-scoped guest Wi-Fi, verified and idempotent Basil stamps/rewards, tenants, plans, renewal checks, key rotation',
+    'PASS: order geofence and privacy, migration, access boundaries, QR cards, cart revisions, idempotency, group orders, table approvals, waiter calls, stock, cancellation, tracking, UPI, manual settlement, splits, feedback, analytics, venue-scoped guest Wi-Fi, verified and idempotent Basil stamps/rewards, tenants, plans, renewal checks, key rotation',
   )
 }
 test().catch((e) => {

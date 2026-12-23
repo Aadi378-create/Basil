@@ -1,6 +1,7 @@
 import QR from 'qrcode/lib/core/qrcode.js'
 import { check, guest, key } from './core.mjs'
 import { loyaltyPage } from './loyalty.mjs'
+import { basilOrderCenter, checkOrderPosition, orderRadiusMeters } from './order-location.mjs'
 const headers = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
@@ -80,6 +81,11 @@ export async function route(request, env, page, call) {
     }
     check(role !== 'guest' || b.auth === guest)
     const ctx = { role, slug, enabled, plan }
+    const center = root && role === 'guest' ? basilOrderCenter(env) : null
+    const position = b.orderPosition
+    // Do not forward a device's location to the Durable Object or any stored order.
+    delete b.orderPosition
+    if (b.action === 'order') checkOrderPosition(center, position)
     if (['clubRead', 'clubClaim', 'clubRewardCode'].includes(b.action)) {
       check(root && role === 'guest' && request.method === 'POST' &&
         typeof b.card === 'string' && /^[a-f0-9]{64}$/.test(b.card))
@@ -117,12 +123,16 @@ export async function route(request, env, page, call) {
     if (cards) {
       const { name, tables } = result.profile
       const title = name.replace(/[<>&"]/g, '')
-      const src = qr(url.origin + prefix + '/')
+      const tableLink = (table) => url.origin + prefix + '/?table=' + table
       return html(
-        `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button,.noprint{display:none}}</style><button onclick="print()">Print / Save PDF</button>${root ? ' <a class="noprint" href="/loyalty/stand">Basil Club counter sign</a>' : ''}<main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><img src="' + src + '"><h2>Table ' + (i + 1) + '</h2>Select this table at checkout</article>').join('')}</main>`,
+        `<!doctype html><meta charset="utf-8"><title>${title} · Table cards</title><style>@page{size:A4;margin:12mm}body{color:#163a31;text-align:center;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:4mm}article{border:1px dashed #809387;padding:6mm;break-inside:avoid}b{font:italic bold 32px Georgia}img{display:block;width:56mm;margin:auto}h2{margin:0;font:32px Georgia}@media print{button,.noprint{display:none}}</style><button onclick="print()">Print / Save PDF</button>${root ? ' <a class="noprint" href="/loyalty/stand">Basil Club counter sign</a>' : ''}<main>${Array.from({ length: tables }, (_, i) => '<article><b>' + title + '</b><div>Scan to order</div><a href="' + tableLink(i + 1) + '"><img alt="QR for table ' + (i + 1) + '" src="' + qr(tableLink(i + 1)) + '"></a><h2>Table ' + (i + 1) + '</h2>Confirm this table at checkout</article>').join('')}</main>`,
       )
     }
     if (b.action === 'pay' || b.action === 'renewalQr') result.qr = qr(result.uri)
+    if (center && b.action === 'read' && !cards) {
+      result.orderRadiusMeters = orderRadiusMeters
+      if (center.invalid) result.orderLocationUnavailable = true
+    }
     if (links) result.links = links
     return json(result)
   } catch (e) {
