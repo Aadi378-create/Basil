@@ -625,14 +625,24 @@ export function create(exec, all, run) {
     }
     if (a === 'help') {
       membersOnly()
-      check(['Water', 'Cutlery', 'Napkins', 'Assistance', 'Bill'].includes(b.kind))
-      check(!s.requests.some((x) => x.kind === b.kind), 'Already requested')
-      s.requests.push({ kind: b.kind, at: now })
+      const allowed = ['Water', 'Napkins', 'Cutlery', 'Clean table', 'Bill', 'Assistance']
+      const kinds = b.kinds === undefined ? [b.kind] : b.kinds
+      check(Array.isArray(kinds) && kinds.length >= 1 && kinds.length <= allowed.length &&
+        new Set(kinds).size === kinds.length && kinds.every((kind) => allowed.includes(kind)), 'Choose valid services')
+      const cooldowns = s.requestCooldowns || {}
+      check(kinds.every((kind) => !s.requests.some((x) => x.kind === kind)), 'Already requested')
+      check(kinds.every((kind) => !(cooldowns[kind] > now)), 'Please wait a minute before requesting that service again')
+      let at = Math.max(now, ...s.requests.map((x) => x.at + 1))
+      kinds.forEach((kind) => s.requests.push({ kind, at: at++ }))
       save(s)
       return {}
     }
     if (a === 'resolveRequest') {
       check(staff && s && !s.closed)
+      const resolved = s.requests.filter((x) => x.at === b.at)
+      check(resolved.length > 0, 'Request already cleared')
+      s.requestCooldowns ||= {}
+      for (const x of resolved) s.requestCooldowns[x.kind] = now + 60000
       s.requests = s.requests.filter((x) => x.at !== b.at)
       save(s)
       return {}
