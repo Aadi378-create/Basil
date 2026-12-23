@@ -1529,9 +1529,14 @@ async function act(a, n) {
     case 'table':
       return tableInfo()
     case 'order': {
+      if (!session || id !== session.revision) throw Error('Menu changed. Review the shared cart.')
+      const attempt = JSON.stringify([local.sid, id])
+      if (local.orderAttempt !== attempt) {
+        local.token = random()
+        local.orderAttempt = attempt
+        save()
+      }
       await call('order', { revision: id, note: val('ticketNote') })
-      local.token = random()
-      save()
       closeSheet()
       await sync()
       return tracking()
