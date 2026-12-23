@@ -2,11 +2,37 @@ import QR from 'qrcode/lib/core/qrcode.js'
 import { check, guest, key } from './core.mjs'
 import { loyaltyPage } from './loyalty.mjs'
 import { basilOrderCenter, checkOrderPosition, orderRadiusMeters } from './order-location.mjs'
+const maxJsonBytes = 16000
+class RequestTooLarge extends Error {}
+async function readJson(request) {
+  const reader = request.body?.getReader()
+  if (!reader) throw Error('Check request body')
+  const bytes = new Uint8Array(maxJsonBytes)
+  let used = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value.byteLength > maxJsonBytes - used) {
+        // Do not parse or pass an oversized payload to the restaurant database.
+        void reader.cancel().catch(() => {})
+        throw new RequestTooLarge('Request is too large')
+      }
+      bytes.set(value, used)
+      used += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, used)))
+}
 const headers = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
 }
 function html(s) {
   return new Response(s, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } })
@@ -58,10 +84,13 @@ export async function route(request, env, page, call) {
       (request.method !== 'POST' ||
         request.headers.get('origin') !== url.origin ||
         request.headers.get('content-type') !== 'application/json' ||
-        Number(request.headers.get('content-length') || Infinity) > 16000)
+        !/^\d{1,5}$/.test(request.headers.get('content-length') || ''))
     )
       return json({ error: 'Access denied' }, 403)
-    const b = cards ? { action: 'read', auth: guest } : await request.json()
+    if (!cards && Number(request.headers.get('content-length')) > maxJsonBytes)
+      return json({ error: 'Request is too large' }, 413)
+    const b = cards ? { action: 'read', auth: guest } : await readJson(request)
+    check(typeof b === 'object' && b !== null && !Array.isArray(b) && typeof b.action === 'string', 'Check request body')
     check(b && typeof b.auth === 'string' && b.auth.length <= 128 && b.action !== 'resolve')
     let role = 'guest',
       plan = null,
@@ -136,6 +165,7 @@ export async function route(request, env, page, call) {
     if (links) result.links = links
     return json(result)
   } catch (e) {
+    if (e instanceof RequestTooLarge) return json({ error: e.message }, 413)
     return json(
       {
         error:

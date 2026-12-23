@@ -60,7 +60,29 @@ async function call(auth, action = 'read', args = {}, path = '/') {
   return d
 }
 const token = () => key().slice(0, 32)
+async function checkRequestEnvelopes() {
+  let calls = 0
+  const invoke = async (body, declaredLength = Buffer.byteLength(body)) => route(
+    new Request(origin + '/', { method: 'POST',
+      headers: { origin, 'Content-Type': 'application/json', 'Content-Length': String(declaredLength) }, body }),
+    env, 'html', async () => { calls++; return { ok: true } },
+  )
+  // These isolated fixtures verify the adapter's contracts; no production requests.
+  const request = JSON.stringify({ auth: guest, action: 'read', sample: 'é' })
+  assert.equal((await invoke(request)).status, 200)
+  assert.equal((await invoke('[]')).status, 400)
+  assert.equal((await invoke('not JSON')).status, 400)
+  const padded = request + ' '.repeat(16000 - Buffer.byteLength(request))
+  assert.equal((await invoke(padded)).status, 200)
+  assert.equal((await invoke(padded + ' ')).status, 413)
+  assert.equal((await invoke(padded + 'é', 10)).status, 413)
+  assert.equal(calls, 2)
+  const response = await fetchLocal('/')
+  assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
+  assert.match(response.headers.get('Permissions-Policy'), /geolocation=\(self\)/)
+}
 async function test() {
+  await checkRequestEnvelopes()
   const A = { member: token(), name: 'Anya', table: 2 },
     B = { member: token(), name: 'Uma' }
   const g = (action, args = {}, user = A) => call(guest, action, { ...user, ...args })
