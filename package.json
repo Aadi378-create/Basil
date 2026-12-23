@@ -5,7 +5,7 @@
     "start": "node Basil.cjs --tour",
     "build": "node build.cjs",
     "deploy": "wrangler deploy",
-    "test": "node test.cjs && node test-checkout-retry.cjs && node ui-render-test.cjs"
+    "test": "node test.cjs && node test-checkout-retry.cjs && node ui-render-test.cjs && node test-background-polling.cjs"
   },
   "engines": {
     "node": ">=24"

@@ -220,7 +220,7 @@ function ping() {
   o.start()
   o.stop(sound.currentTime + 0.85)
 }
-async function sync() {
+async function sync(background = false) {
   const n = ++seq,
     d = await call('read')
   if (n !== seq) return
@@ -265,13 +265,13 @@ async function sync() {
     }
     lastAlert = alerts
   }
-  if (admin() && view === 'Settings' && !modal) {
+  if ((!background || canPoll()) && admin() && view === 'Settings' && !modal) {
     if (data.platform) venues = await call('venues')
     else myPlan = await call('myRenewals')
     if (n !== seq) return
     render()
   }
-  if (admin() && view === 'Insights' && d.orders.length && JSON.stringify(d) !== lastState)
+  if ((!background || canPoll()) && admin() && view === 'Insights' && d.orders.length && JSON.stringify(d) !== lastState)
     stats = await call('stats', { days })
   const state = JSON.stringify(d)
   if (state !== lastState || (!guest() && view === 'Tickets')) {
@@ -298,10 +298,10 @@ async function sync() {
   if (guest() && local.waiting && !$('arrival') && !busy) await checkSeat(false)
 }
 async function refresh() {
-  if (polling || busy || document.hidden) return
+  if (polling || busy || !canPoll()) return
   polling = true
   try {
-    await sync()
+    await sync(true)
   } catch (e) {
     if (!data) $('main').innerHTML = msg(esc(e.message)) + btn('Retry', 'refresh')
     else if (e.message === 'Access denied') {
@@ -1980,16 +1980,49 @@ document.addEventListener('input', (e) => {
   menuQuery = e.target.value.slice(0, 80)
   $('menuResults').innerHTML = menuResults()
 })
-document.addEventListener('visibilitychange', refresh)
-setInterval(refreshServiceState, 1000)
-let lastPoll = 0
-setInterval(() => {
-  const interval =
-    guest() && !local.waiting && (!session || session.closed) && !data.orders.some((o) => o.state < 3) ? 30000 : 4000
-  if (Date.now() - lastPoll >= interval) {
-    lastPoll = Date.now()
-    refresh()
+// Background polling policy. Deliberate mutations and their syncs remain independent.
+const guestIdleLimit = 60 * 1000
+let lastInteraction = Date.now(), pollWasActive = false, pollDue = 0
+function canPoll(now = Date.now()) {
+  if (document.hidden || !document.hasFocus()) return false
+  // A visible, focused staff screen is a dashboard; staff need not touch it for tickets to arrive.
+  return data?.role === 'chef' || data?.role === 'owner' || now - lastInteraction < guestIdleLimit
+}
+function backgroundTick() {
+  const now = Date.now(), active = canPoll(now)
+  if (!active) {
+    pollWasActive = false
+    return
   }
-}, 4000)
-refresh()
-
+  if (!pollWasActive) pollDue = now
+  pollWasActive = true
+  if (now < pollDue || polling || busy) return
+  const quietGuest = guest() && !local.waiting && (!session || session.closed) &&
+    !data?.orders?.some(o => o.state < 3)
+  pollDue = now + (quietGuest ? 30000 : 4000)
+  void refresh()
+}
+function returningToTab() {
+  if (!document.hidden && document.hasFocus()) lastInteraction = Date.now()
+  backgroundTick()
+}
+function pollInteraction() {
+  if (!canPoll()) pollWasActive = false
+  lastInteraction = Date.now()
+  if (!pollWasActive) backgroundTick()
+}
+// Register only in the real page; UI rendering tests omit this bootstrap.
+function startBackgroundPolling() {
+  document.addEventListener('visibilitychange', returningToTab)
+  window.addEventListener('focus', returningToTab)
+  window.addEventListener('blur', backgroundTick)
+  for (const event of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel']) {
+    window.addEventListener(event, pollInteraction, { passive: true })
+  }
+  setInterval(() => {
+    if (!document.hidden && document.hasFocus()) refreshServiceState()
+    backgroundTick()
+  }, 1000)
+  backgroundTick()
+}
+startBackgroundPolling()

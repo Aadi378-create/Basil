@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const sheet={open:false,scrollTop:0,innerHTML:'',addEventListener(){},showModal(){this.open=true},close(){this.open=false}}
 const context=vm.createContext({crypto, URLSearchParams, location:{hash:'',pathname:'/',search:''},localStorage:{getItem(){return null},setItem(){}},document:{getElementById(id){if(id==='sheet')return sheet;return null},addEventListener(){},querySelectorAll(){return[]}},setInterval(){},setTimeout(){},clearTimeout(){}, console,Date})
-vm.runInContext(fs.readFileSync('app.js','utf8').replace(/\nrefresh\(\)\s*$/,'\n'),context)
+vm.runInContext(fs.readFileSync('app.js','utf8').replace(/\nstartBackgroundPolling\(\)\s*$/,'\n'),context)
 vm.runInContext(`data={role:'guest',open:true,specials:[1],menu:[{id:1,name:'Margherita',category:'Pizza',ingredients:'Basil, cheese',price:299,available:true,minutes:15},{id:9,name:'Iced tea',category:'Drinks',ingredients:'Peach',price:119,available:true,minutes:4},{id:13,name:'Pizza combo',category:'Combos',price:399,saving:30,available:true,parts:[1,9],minutes:15}]};menuQuery='peach'`,context)
 assert.match(vm.runInContext('menuResults()',context),/Iced tea/)
 assert.doesNotMatch(vm.runInContext('menuResults()',context),/Margherita/)

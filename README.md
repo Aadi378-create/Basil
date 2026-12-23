@@ -36,3 +36,7 @@ Use trusted devices only. Link holders have the associated role. The first guest
 ## Basil order radius
 
 Set **both** Worker variables `BASIL_ORDER_LATITUDE` and `BASIL_ORDER_LONGITUDE` to the verified Basil restaurant pin in decimal degrees. The local demo accepts the same environment variables. When configured, guests can browse anywhere, but submitting a kitchen order or another round requires a fresh precise browser location within 200 metres, including the reported uncertainty. This is for the main Basil venue only. Both variables absent leaves existing ordering behavior unchanged; a partial or invalid configuration pauses Basil guest order placement. The server checks distance before processing the order and does not forward or store the guest coordinates. Browser-reported location is not proof of physical presence; retain staff/table controls as additional protection. Verify checkout from a phone on site before relying on the rule.
+
+## Browser refresh and kitchen screens
+
+Keep a kitchen or owner dashboard visible and focused to receive new tickets and on-screen updates without interacting with the dashboard. Hidden or unfocused browser pages stop starting background refreshes and catch up on return. A diner page also pauses after 60 seconds of inactivity and refreshes as soon as the diner returns or interacts. An in-flight read can finish; checkout and payment actions, their follow-up refreshes, and server-side processing are not cancelled. No browser dashboard should be relied on for a background alert.
