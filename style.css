@@ -857,3 +857,6 @@ dialog p, dialog small, .panel {
 #wait-connection[hidden]{display:none}
 .kitchen-table-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}.kitchen-table-grid h3{margin:0}.kitchen-table-grid dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem;margin:.7rem 0 0}.kitchen-table-grid dt{font-size:.75rem;color:var(--muted);overflow-wrap:anywhere}.kitchen-table-grid dd{margin:.2rem 0 0;font-weight:750}
 
+
+/* Guest menu discovery and service picker */
+.menu-discovery{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}.menu-discovery label{flex:1;min-width:200px;margin:0}.menu-discovery button{flex-shrink:0}.service-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0}.service-option{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid currentColor;border-radius:10px;margin:0}.service-option input{width:auto;accent-color:var(--green)}.service-option small{flex-basis:100%;min-height:1em}.service-option:has(input:checked){outline:2px solid var(--green)}.service-option:has(input:disabled){opacity:.65}
